@@ -8363,6 +8363,485 @@ const navi = (function(){
           viaggia, stato: () => ({N, modo, dentro, fotogramma}), trame};
 })();
 // ==== NAVI FINE ====
+// ==== SCHEDA 3D INIZIO ====
+// ---------- Scheda 3D (24 dic): nelle mappe M e G, cliccando un pianeta, una luna, una stella, un buco nero o una galassia ----------
+// compare in basso a sinistra una piccola vista 3D dell'oggetto che gira (si può girare anche trascinando) con accanto i suoi dati.
+// Leggera: una sola finestrella 3D piccola, disegnata al massimo 30 volte al secondo e solo mentre la scheda è aperta in una mappa.
+// Non tocca il codice delle mappe: guarda la destinazione (obiettivo) e quando cambia, con una mappa aperta, mostra la scheda.
+const schedaCorpo = (function(){
+  const st = document.createElement('style');
+  st.textContent = `
+    #scheda3d{position:fixed;left:14px;bottom:14px;z-index:12;display:none;gap:14px;padding:12px 14px 12px 12px;max-width:calc(100vw - 28px);
+      background:rgba(6,12,28,.95);border:1px solid rgba(120,170,255,.5);border-radius:14px;color:#fff;font:14px 'Segoe UI',Arial,sans-serif;
+      box-shadow:0 6px 30px rgba(0,0,0,.7);align-items:flex-start}
+    #scheda3d canvas{display:block;border-radius:10px;background:radial-gradient(circle at 50% 50%,#0c1630,#02040a 75%);cursor:grab}
+    #scheda3d canvas.giro{cursor:grabbing}
+    #sc3Testi{width:330px;display:flex;flex-direction:column;min-width:0}
+    #sc3Testi h3{margin:0 26px 2px 0;font-size:19px;color:#7fd0ff;cursor:move;user-select:none}
+    #sc3Tipo{color:#c9d6f2;margin-bottom:6px}
+    #sc3Dati{overflow:auto;flex:1;min-height:0}
+    #sc3Dati table{border-collapse:collapse;width:100%}
+    #sc3Dati td{padding:2px 4px;font-size:13.5px;border-bottom:1px solid rgba(255,255,255,.08);vertical-align:top}
+    #sc3Dati td:first-child{color:#9fb4dc;width:44%;padding-right:10px}
+    #sc3Nota{color:#8fa0c0;font-size:12px;margin-top:6px}
+    #scheda3d #sc3Chiudi{position:absolute;right:6px;top:4px;width:auto;margin:0;background:none;border:none;color:#fff;font-size:24px;cursor:pointer;padding:0 6px;line-height:1}
+    #scheda3d #sc3Chiudi:hover{color:#ff8080;background:none}
+    #sc3Apri{position:fixed;left:14px;bottom:14px;z-index:12;display:none;width:auto;margin:0;padding:8px 14px;border-radius:18px;border:1px solid rgba(120,170,255,.6);
+      background:rgba(6,12,28,.92);color:#fff;font:14px 'Segoe UI',Arial,sans-serif;cursor:pointer}
+    #sc3Apri:hover{background:rgba(40,90,170,.9)}`;
+  document.head.appendChild(st);
+  const el = document.createElement('div');
+  el.id = 'scheda3d';
+  el.innerHTML = `<button id="sc3Chiudi" title="Chiudi la scheda">×</button><canvas id="sc3Cv"></canvas>
+    <div id="sc3Testi"><h3 id="sc3Nome"></h3><div id="sc3Tipo"></div><div id="sc3Dati"></div>
+    <div id="sc3Nota">Trascina l'immagine per girarla · trascina il nome per spostare la scheda</div></div>`;
+  document.body.appendChild(el);
+  const bApri = document.createElement('button');
+  bApri.id = 'sc3Apri'; bApri.textContent = '🔭 Scheda 3D della destinazione';
+  document.body.appendChild(bApri);
+  const cv = el.querySelector('#sc3Cv');
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const num = (x, c) => numIt(x, c === undefined ? (Math.abs(x) < 10 ? 2 : Math.abs(x) < 100 ? 1 : 0) : c);
+  const grande = n => n >= 1e12 ? num(n / 1e12) + ' mila miliardi' : n >= 1e9 ? num(n / 1e9) + ' miliardi' : n >= 1e6 ? num(n / 1e6) + ' milioni' : num(Math.round(n), 0);
+  const kmTesto = km => km >= 1e9 ? num(km / 1e9) + ' miliardi di km' : km >= 1e6 ? num(km / 1e6) + ' milioni di km' : num(km, km < 10 ? 1 : 0) + ' km';
+  const tempTesto = K => num(Math.round(K - 273.15), 0) + ' °C';
+  const durata = g => { const a = Math.abs(g);
+    return a < 2 ? num(a * 24, a * 24 < 10 ? 1 : 0) + ' ore' : a < 800 ? num(a, a < 10 ? 1 : 0) + ' giorni' : num(a / 365.25, a < 3650 ? 1 : 0) + ' anni'; };
+
+  // ---- dati veri del Sistema solare: giro su sé stesso (ore, negativo = al contrario), temperatura media (°C), lune conosciute, inclinazione dell'asse ----
+  // (NASA; lune conosciute nel 2026: Giove 101, Saturno 285, Urano 29, Nettuno 16)
+  const VERI = {
+    Sole: [609.1, 5500, null, 7.25], Mercurio: [1407.6, 167, 0, 0.03], Venere: [-5832.5, 464, 0, 177.4], Terra: [23.93, 15, 1, 23.44],
+    Marte: [24.62, -65, 2, 25.19], Giove: [9.93, -110, 101, 3.13], Saturno: [10.66, -140, 285, 26.73], Urano: [-17.24, -195, 29, 97.77],
+    Nettuno: [16.11, -200, 16, 28.32], Luna: [655.7, -20, 0, 6.7], Cerere: [9.07, -105, 0, 4], Plutone: [-153.3, -225, 5, 122.5],
+    Haumea: [3.92, -241, 2, null], Makemake: [22.48, -239, 1, null], Eris: [25.9, -231, 1, null], Vesta: [5.34, -88, 0, 29],
+    Pallade: [7.81, -109, 0, 84], Igea: [13.8, -110, 0, null], Io: [null, -143], Europa: [null, -160], Ganimede: [null, -163],
+    Callisto: [null, -139], Titano: [null, -179], Tritone: [null, -235], Encelado: [null, -201], Caronte: [null, -220]};
+  const DESCR = {Sole: 'la nostra stella, una nana gialla', Terra: 'casa nostra, l\'unico pianeta con la vita che conosciamo', Giove: 'il pianeta più grande del Sistema solare',
+    Saturno: 'il pianeta con gli anelli più belli', Marte: 'il pianeta rosso', Venere: 'il pianeta più caldo, coperto di nuvole', Mercurio: 'il pianeta più vicino al Sole',
+    Urano: 'gigante di ghiaccio che gira "sdraiato"', Nettuno: 'il pianeta più lontano, con i venti più forti', Luna: 'il nostro satellite', Titano: 'luna con un\'atmosfera spessa e laghi di metano',
+    Europa: 'luna coperta di ghiaccio con un oceano sotto', Io: 'la luna con più vulcani', Ganimede: 'la luna più grande del Sistema solare', Plutone: 'pianeta nano oltre Nettuno'};
+  const SIGLA = {M: 'M', K: 'K', G: 'G', F: 'F', D: 'D (nana bianca)', A: 'A', GR: 'K-M gigante', B: 'B', O: 'O', SR: 'M supergigante', SB: 'B supergigante'};
+
+  function distDaTe(o){
+    try { return Math.max(0, pos.distanceTo(posMondo(o, _v)) - (o.raggio || 0)); } catch (e){ return null; }
+  }
+  const _v = new THREE.Vector3(), _g = [0, 0, 0];
+  const corpiDi = nome => CORPI.filter(c => c.padre === nome);
+  function riga(r, a, b){ if (b !== null && b !== undefined && b !== '') r.push([a, b]); }
+
+  // ---- che cos'è l'oggetto: {tipo: 'solare'|'stella'|'buco'|'pianeta'|'galassia', o, st} ----
+  function capisci(o, s){
+    if (!o) return null;
+    if (o.N && o.R && o.c && o.descrTipo) return {tipo: 'galassia', o};
+    if (CORPI.includes(o)) return {tipo: 'solare', o};
+    if (o instanceof Stella){
+      if (o.sole) return {tipo: 'solare', o: SOLE};
+      return {tipo: o.buco ? 'buco' : 'stella', o};
+    }
+    if (o.suaStella || s) return {tipo: 'pianeta', o, st: o.suaStella || s};
+    return null;
+  }
+  function daObiettivo(ob){
+    if (!ob) return null;
+    if (CORPI.includes(ob)) return capisci(ob);
+    if (!ob.gal) return null;
+    if (ob.gal === ob.suaStella && ob.nome !== ob.gal.nome){   // una galassia scelta nella mappa G: la destinazione è una stella "(Andromeda)"
+      const m = /\(([^()]+)\)$/.exec(ob.nome), gx = m && GALASSIE.find(g => g.corto === m[1]);
+      if (gx) return {tipo: 'galassia', o: gx};
+    }
+    return capisci(ob.gal, ob.suaStella);
+  }
+
+  // ---- i dati ----
+  function datiDi(x){
+    const r = [], o = x.o;
+    let tipo = '', nota = '';
+    if (x.tipo === 'galassia'){
+      tipo = (o.nuova ? 'galassia inventata · ' : '') + o.descrTipo;
+      nota = o.descr !== o.descrTipo ? o.descr : '';
+      riga(r, 'Tipo', o.descrTipo);
+      riga(r, 'Stelle', grande(o.N));
+      riga(r, 'Diametro', alTesto(2 * o.R));
+      riga(r, 'Distanza dalla Terra', alTesto(o.dist));
+      riga(r, 'Distanza da te', (() => { try { return alTesto(distG(gDaMondo(pos, _g), o.c)); } catch (e){ return null; } })());
+      riga(r, 'Buco nero al centro', o.buco ? `${esc(o.buco.nome)}, ${grande(o.buco.massa)} di volte il Sole` : null);
+      riga(r, 'Sistemi solari', grande(o.N) + ' (ogni stella è un sistema)');
+    } else if (x.tipo === 'buco'){
+      tipo = 'buco nero gigante'; nota = o.descr || '';
+      riga(r, 'Massa', grande(o.massa) + ' di volte il Sole');
+      riga(r, 'Orizzonte degli eventi', 'diametro ' + kmTesto(2 * o.raggio / 1000));
+      riga(r, 'Grande come', num(2 * o.raggio / UA) + ' volte la distanza Terra-Sole');
+      riga(r, 'Temperatura', 'quasi zero assoluto (il disco di gas attorno: milioni di °C)');
+      const gx = o.galassia || galassiaDi(o.G);
+      riga(r, 'Galassia', gx ? esc(gx.nome) : 'Via Lattea');
+      riga(r, 'Distanza dalla Terra', alTesto(distG(o.G, SOLE_G)));
+      const d = distDaTe(o); riga(r, 'Distanza da te', d === null ? null : distanzaTesto(d));
+      riga(r, 'Si può atterrare', 'no: niente torna indietro da un buco nero');
+    } else if (x.tipo === 'stella'){
+      const T = 5778 * Math.pow(o.lum / Math.pow(o.raggio / RAGGIO_SOLE, 2), 0.25);
+      tipo = o.descr || 'stella'; nota = o.famosa ? 'stella vera, conosciuta' : '';
+      riga(r, 'Tipo', (o.descr || '') + (SIGLA[o.tipo] ? ' · classe ' + SIGLA[o.tipo] : ''));
+      riga(r, 'Diametro', kmTesto(2 * o.raggio / 1000) + ' (' + num(o.raggio / RAGGIO_SOLE) + ' volte il Sole)');
+      riga(r, 'Massa', num(o.massa) + ' volte il Sole');
+      riga(r, 'Luminosità', (o.lum >= 1e4 ? grande(o.lum) : num(o.lum, o.lum < 0.01 ? 4 : undefined)) + ' volte il Sole');
+      riga(r, 'Temperatura della superficie', num(Math.round(T / 10) * 10, 0) + ' °C circa');
+      const tutti = pianetiDi(o), pp = tutti.filter(c => !c.padreC);
+      riga(r, 'Pianeti', pp.length ? pp.length + (pp.length === 1 ? ' pianeta' : ' pianeti') : 'nessuno');
+      riga(r, 'Lune', String(tutti.length - pp.length));
+      if (pp.length){
+        const ab = pp.filter(c => c.tipo === 'oceano').length;
+        riga(r, 'Pianeti abitabili', ab ? String(ab) : 'nessuno');
+        riga(r, 'Sistema largo', num(pp[pp.length - 1].aUA * 2) + ' UA');
+      }
+      const gx = galassiaDi(o.G);
+      riga(r, 'Galassia', gx ? esc(gx.nome) : 'Via Lattea');
+      riga(r, 'Distanza dalla Terra', alTesto(distG(o.G, SOLE_G)));
+      const d = distDaTe(o); riga(r, 'Distanza da te', d === null ? null : distanzaTesto(d));
+      try { if (visitati.has(o.id)) riga(r, 'Visitato', '<span style="color:#8fe39a">sì, ci sei già stato</span>'); } catch (e){}
+    } else if (x.tipo === 'pianeta'){
+      const s = x.st, luna = !!o.padreC, base = luna ? o.padreC : o;
+      let caldo = 1; try { const nv = galassiaNuovaDi(s.G); if (nv && nv.car && nv.car.caldo) caldo = nv.car.caldo; } catch (e){}
+      const K = 278 * Math.pow(s.lum, 0.25) / Math.sqrt(base.aUA) * caldo;   // come la calcola il gioco quando crea il pianeta
+      tipo = luna ? 'luna di ' + o.padreN : (NOMI_TIPO_PIANETA[o.tipo] || 'pianeta');
+      riga(r, 'Tipo', luna ? 'luna rocciosa' : NOMI_TIPO_PIANETA[o.tipo]);
+      try { if (TIPI_ASPETTO.includes(o.tipo)) riga(r, 'Aspetto', 'n. ' + numIt(aspettoDi(o) + 1, 0) + ' di ' + numIt(ASPETTI_PER_TIPO, 0) + ' (mai uguale a un altro)'); } catch (e){}
+      riga(r, 'Diametro', kmTesto(2 * o.raggio / 1000) + ' (' + num(o.r) + ' volte la Terra)');
+      riga(r, 'Massa', num(o.massaT) + ' volte la Terra');
+      riga(r, 'Gravità', num(o.gravita) + ' m/s² (' + num(o.gravita / 9.81) + ' g)');
+      riga(r, 'Temperatura', tempTesto(K) + ' circa');
+      riga(r, 'Atmosfera', o.atmosfera ? 'sì' : o.tipo === 'gassoso' || o.tipo === 'ghiacciato' ? 'tutto gas' : 'no');
+      if (luna) riga(r, 'Distanza dal pianeta', kmTesto(o.dist / 1000) + ' (' + num(o.aR) + ' raggi del pianeta)');
+      else riga(r, 'Distanza dalla stella', num(o.aUA) + ' UA (' + kmTesto(o.dist / 1000) + ')');
+      riga(r, luna ? 'Un giro attorno al pianeta' : 'Anno (giro attorno alla stella)', durata(o.per));
+      riga(r, 'Giorno (giro su sé stesso)', luna ? 'uguale al giro (mostra sempre la stessa faccia)' : durata(o.giro));
+      if (!luna){
+        riga(r, 'Inclinazione dell\'asse', num(o.tilt, 0) + '°');
+        const nl = pianetiDi(s).filter(c => c.padreC === o).length;
+        riga(r, 'Lune', String(nl));
+        riga(r, 'Anelli', o.anelli ? 'sì' : 'no');
+      }
+      riga(r, 'Si può atterrare', o.atterrabile ? 'sì' : 'no (è tutto gas: ti fermi sopra le nuvole)');
+      riga(r, 'Stella', esc(s.nome) + ' (' + esc(s.descr || '') + ')');
+      const gx = galassiaDi(s.G);
+      riga(r, 'Galassia', gx ? esc(gx.nome) : 'Via Lattea');
+      riga(r, 'Distanza dalla Terra', alTesto(distG(s.G, SOLE_G)));
+      const d = distDaTe(o); riga(r, 'Distanza da te', d === null ? null : distanzaTesto(d));
+    } else {   // Sistema solare (dati veri)
+      const v = VERI[o.nome] || [], luna = !!o.padre;
+      if (o.sole){
+        tipo = 'stella · nana gialla, classe G2';
+        riga(r, 'Diametro', kmTesto(2 * o.rk) + ' (109 volte la Terra)');
+        riga(r, 'Massa', '333.000 volte la Terra');
+        riga(r, 'Gravità', '274 m/s² (28 g)');
+        riga(r, 'Temperatura della superficie', '5.500 °C (al centro 15 milioni di °C)');
+        riga(r, 'Età', '4,6 miliardi di anni');
+        riga(r, 'Giro su sé stesso', '25 giorni all\'equatore');
+        riga(r, 'Pianeti', '8 pianeti, 5 pianeti nani nel gioco');
+        riga(r, 'Distanza dal centro della galassia', '26.000 anni luce');
+        const d = distDaTe(o); riga(r, 'Distanza da te', d === null ? null : distanzaTesto(d));
+      } else {
+        tipo = luna ? 'luna di ' + o.padre : o.asteroide ? 'asteroide (fascia tra Marte e Giove)' : o.nano ? 'pianeta nano' : 'pianeta del Sistema solare';
+        riga(r, 'Diametro', kmTesto(2 * o.rk) + (o.r > 0.05 ? ' (' + num(o.r) + ' volte la Terra)' : ''));
+        riga(r, 'Massa', o.massaT < 0.001 ? num(o.massaT * 1e6, 1) + ' milionesimi della Terra' : num(o.massaT, o.massaT < 0.1 ? 4 : undefined) + ' volte la Terra');
+        riga(r, 'Gravità', num(o.gravita, o.gravita < 0.1 ? 3 : 2) + ' m/s² (' + num(o.gravita / 9.81, o.gravita < 1 ? 3 : 2) + ' g)');
+        const dS = luna ? (o.padreC.a || 1) : o.a;
+        riga(r, 'Temperatura', v[1] !== undefined ? num(v[1], 0) + ' °C (media)' : tempTesto(278 / Math.sqrt(dS)) + ' circa');
+        riga(r, 'Atmosfera', o.terra ? 'sì, aria che si respira' : o.atmosfera || ['Giove', 'Saturno', 'Urano', 'Nettuno'].includes(o.nome) ? 'sì' : o.nome === 'Plutone' ? 'molto sottile' : 'no');
+        if (luna){
+          riga(r, 'Distanza dal pianeta', kmTesto(o.ak));
+          riga(r, 'Un giro attorno al pianeta', durata(o.per) + (o.per < 0 ? ' (al contrario)' : ''));
+          riga(r, 'Giorno', o.nome === 'Luna' ? '29,5 giorni (mostra sempre la stessa faccia)' : 'uguale al giro (mostra sempre la stessa faccia)');
+        } else {
+          riga(r, 'Distanza dal Sole', num(o.a) + ' UA (' + kmTesto(o.a * UA / 1000) + ')');
+          riga(r, 'Anno (giro attorno al Sole)', durata(o.per));
+          if (v[0]) riga(r, 'Giorno (giro su sé stesso)', durata(v[0] / 24) + (v[0] < 0 ? ' (al contrario)' : ''));
+          if (v[3] !== null && v[3] !== undefined) riga(r, 'Inclinazione dell\'asse', num(v[3], 1) + '°');
+          const ng = corpiDi(o.nome).length;
+          riga(r, 'Lune', v[2] !== undefined && v[2] !== null ? v[2] + (ng && ng < v[2] ? ` conosciute (${ng} nel gioco)` : '') : String(ng));
+          riga(r, 'Anelli', o.anelli ? 'sì, grandi e luminosi' : o.anelliTenui ? 'sì, sottili e scuri' : 'no');
+          if (o.terra) riga(r, 'Abitanti', 'oltre 8 miliardi di persone');
+        }
+        riga(r, 'Si può atterrare', o.atterrabile ? 'sì' : 'no (è tutto gas: ti fermi sopra le nuvole)');
+        const d = distDaTe(o); riga(r, 'Distanza da te', d === null ? null : distanzaTesto(d));
+      }
+      nota = DESCR[o.nome] || '';
+    }
+    return {tipo, nota, righe: r};
+  }
+
+  // ---- la vista 3D ----
+  let rend = null, scena, cam, gruppo, perno, luce, mie = [], giro = 0, alza = 0.25, autoV = 0.25, ultimo = 0, anima = 0, lato = 260;
+  function prepara3D(){
+    if (rend) return true;
+    try { rend = new THREE.WebGLRenderer({canvas: cv, antialias: true, alpha: true}); } catch (e){ rend = null; return false; }
+    rend.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+    scena = new THREE.Scene();
+    cam = new THREE.PerspectiveCamera(32, 1, 0.05, 100);
+    luce = new THREE.DirectionalLight(0xffffff, 1.25); luce.position.set(-3, 1.2, 2.5);
+    scena.add(luce, new THREE.AmbientLight(0xffffff, 0.16));
+    return true;
+  }
+  function mia(t){ mie.push(t); return t; }
+  function svuota(){
+    if (!gruppo) return;
+    scena.remove(gruppo);
+    gruppo.traverse(m => {
+      if (m.geometry) m.geometry.dispose();
+      if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach(q => q.dispose());
+      if (m.userData && m.userData.via) m.userData.via.forEach(q => q.dispose && q.dispose());
+    });
+    mie.forEach(t => t.dispose()); mie = [];
+    gruppo = null;
+  }
+  function tela(w, h, f){ const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d'), w, h); return mia(new THREE.CanvasTexture(c)); }
+  function alone(col, forza, scala){   // bagliore attorno (aria, stella, galassia)
+    const c = new THREE.Color(col[0], col[1], col[2]);
+    const t = tela(128, 128, (g, w) => {
+      const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64), cs = `${c.r * 255 | 0},${c.g * 255 | 0},${c.b * 255 | 0}`;
+      gr.addColorStop(0, `rgba(${cs},${forza})`); gr.addColorStop(0.45, `rgba(${cs},${forza * 0.5})`); gr.addColorStop(1, `rgba(${cs},0)`);
+      g.fillStyle = gr; g.fillRect(0, 0, w, w);
+    });
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({map: t, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true}));
+    s.scale.setScalar(scala);
+    return s;
+  }
+  const sfera = (n) => new THREE.SphereGeometry(1, n || 48, (n || 48) / 2);
+  function texturaPianeta(o){
+    if (o.terra) return matTerra.map || null;
+    if (o.foto) return matLuna.uniforms.mappa.value || null;
+    const u = o.mesh && o.mesh.material && o.mesh.material.uniforms && o.mesh.material.uniforms.mappa;
+    if (u && u.value && (CORPI.includes(o) || o.texVera)) return u.value;     // quella già disegnata dal gioco
+    if (!o.col) return null;
+    try { return mia(o.suaStella && TIPI_ASPETTO.includes(o.tipo) ? texturaGenerata(o) : texturaCorpo(o, hashStr(o.nome) % 100000 + 1)); } catch (e){ return null; }
+  }
+  const INCL = {Mercurio: 0, Venere: 177, Terra: 23.4, Marte: 25.2, Giove: 3.1, Saturno: 26.7, Urano: 97.8, Nettuno: 28.3, Plutone: 122.5};
+  function costruisciPianeta(o, solare){
+    perno = new THREE.Group();
+    const tex = texturaPianeta(o);
+    const mat = new THREE.MeshLambertMaterial(tex ? {map: tex} : {color: new THREE.Color(o.col ? o.col[0] : '#888')});
+    perno.add(new THREE.Mesh(sfera(64), mat));
+    if (o.terra && matNuvole.alphaMap){
+      const n = new THREE.Mesh(sfera(48), new THREE.MeshLambertMaterial({color: 0xffffff, alphaMap: matNuvole.alphaMap, transparent: true, opacity: 0.85, depthWrite: false}));
+      n.scale.setScalar(1.012); perno.add(n);
+    }
+    let est = 1;
+    const anelli = o.anelli === true ? [1.25, 2.3] : Array.isArray(o.anelli) ? [o.anelli[0] / o.rk, o.anelli[1] / o.rk] : o.anelliTenui ? [o.anelliTenui[0] / o.rk, o.anelliTenui[1] / o.rk] : null;
+    if (anelli){
+      const m = anelloDisegnato(anelli[0], anelli[1], o.col ? (o.col[2] || o.col[0]) : '#ccc', hashStr(o.nome) % 1000 + 5, false);
+      if (o.anelliTenui && !o.anelli){ m.material.opacity = 0.2; }
+      m.material.side = THREE.DoubleSide;
+      perno.add(m); est = anelli[1];
+    }
+    const tilt = (solare ? INCL[o.nome] : o.tilt) || 0;
+    const asse = new THREE.Group(); asse.rotation.z = -tilt * GRADI; asse.add(perno);
+    const g = new THREE.Group(); g.add(asse);
+    const aria = o.terra ? [0.35, 0.6, 1] : o.atmosfera || (o.tipo === 'gassoso' || ['Giove', 'Saturno'].includes(o.nome) ? [0.9, 0.8, 0.6] : o.tipo === 'ghiacciato' || ['Urano', 'Nettuno'].includes(o.nome) ? [0.5, 0.8, 1] : null);
+    if (aria) g.add(alone(aria, 0.45, 2.5));
+    luce.intensity = 1.25;
+    return {g, est};
+  }
+  function texturaStella(col, seme){
+    const c = new THREE.Color(col[0], col[1], col[2]), rnd = generatore(seme);
+    return tela(256, 128, (g, w, h) => {
+      g.fillStyle = `rgb(${c.r * 255 | 0},${c.g * 255 | 0},${c.b * 255 | 0})`; g.fillRect(0, 0, w, h);
+      g.filter = 'blur(1px)';
+      for (let i = 0; i < 2600; i++){   // granuli: la superficie che "bolle"
+        const l = 0.8 + rnd() * 0.4, r = 0.8 + rnd() * 2.2;
+        g.fillStyle = `rgba(${Math.min(255, c.r * 255 * l) | 0},${Math.min(255, c.g * 255 * l) | 0},${Math.min(255, c.b * 235 * l) | 0},.35)`;
+        g.beginPath(); g.arc(rnd() * w, rnd() * h, r, 0, 7); g.fill();
+      }
+      for (let i = 0; i < 3; i++){ g.fillStyle = 'rgba(60,30,10,.3)'; g.beginPath(); g.arc(rnd() * w, h * (0.35 + rnd() * 0.3), 1 + rnd() * 2, 0, 7); g.fill(); }
+      g.filter = 'none';
+    });
+  }
+  function costruisciStella(col, seme){
+    perno = new THREE.Group();
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {mappa: {value: texturaStella(col, seme)}},
+      vertexShader: 'varying vec2 vUv; varying vec3 vN; varying vec3 vV; void main(){ vUv = uv; vN = normalize(normalMatrix * normal); vec4 p = modelViewMatrix * vec4(position, 1.0); vV = normalize(-p.xyz); gl_Position = projectionMatrix * p; }',
+      fragmentShader: 'uniform sampler2D mappa; varying vec2 vUv; varying vec3 vN; varying vec3 vV; void main(){ float m = max(dot(normalize(vN), normalize(vV)), 0.0); vec3 c = texture2D(mappa, vUv).rgb * (0.45 + 0.75 * pow(m, 0.45)); gl_FragColor = vec4(min(c * 1.15, vec3(1.0)), 1.0); }'
+    });
+    perno.add(new THREE.Mesh(sfera(48), mat));
+    const g = new THREE.Group(); g.add(perno);
+    g.add(alone(col, 0.85, 3.6));
+    return {g, est: 1.3};
+  }
+  function costruisciBuco(){
+    perno = new THREE.Group();
+    perno.add(new THREE.Mesh(sfera(32), new THREE.MeshBasicMaterial({color: 0x000000})));
+    // disco di gas che gira: colori dal bianco (dentro) all'arancione e al rosso (fuori), con strisce a spirale
+    const disco = new THREE.RingGeometry(1.5, 4.6, 128, 1);
+    const t = tela(256, 256, (g, w) => {
+      const gr = g.createRadialGradient(128, 128, 128 * 1.5 / 4.6, 128, 128, 128);
+      gr.addColorStop(0, 'rgba(255,250,230,1)'); gr.addColorStop(0.25, 'rgba(255,190,90,.95)'); gr.addColorStop(0.65, 'rgba(220,80,30,.6)'); gr.addColorStop(1, 'rgba(120,20,10,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, w, w);
+      const rnd = generatore(4242);
+      g.globalCompositeOperation = 'lighter'; g.lineWidth = 1.5;
+      for (let i = 0; i < 160; i++){
+        const r0 = 128 * (0.35 + rnd() * 0.6), a0 = rnd() * 7, l = 0.4 + rnd() * 1.2;
+        g.strokeStyle = `rgba(255,${150 + rnd() * 90 | 0},80,${0.08 + rnd() * 0.18})`;
+        g.beginPath(); g.arc(128, 128, r0, a0, a0 + l); g.stroke();
+      }
+    });
+    const md = new THREE.Mesh(disco, new THREE.MeshBasicMaterial({map: t, transparent: true, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false}));
+    md.rotation.x = -Math.PI / 2;
+    perno.add(md);
+    const g = new THREE.Group(); g.add(perno);
+    // anello di luce attorno al buco (la luce piegata dalla gravità): sempre rivolto verso chi guarda
+    const anello = new THREE.Mesh(new THREE.RingGeometry(1.02, 1.14, 96), new THREE.MeshBasicMaterial({color: 0xffd9a0, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false}));
+    anello.userData.guarda = true; g.add(anello);
+    g.add(alone([1, 0.6, 0.3], 0.35, 7));
+    return {g, est: 3.4, inclina: 0.32};
+  }
+  function costruisciGalassia(gx){
+    perno = new THREE.Group();
+    const rnd = generatore(hashStr(gx.nome) + 7), tinta = gx.tinta || [1, 1, 1];
+    const gauss = () => { let u = 0; for (let i = 0; i < 4; i++) u += rnd(); return (u - 2) * 0.866; };
+    const tipo = gx.tipo, N = tipo === 'nana' ? 2500 : 7000;
+    const p = new Float32Array(N * 3), c = new Float32Array(N * 3);
+    const caldo = [1, 0.82, 0.6], freddo = [0.65, 0.78, 1];
+    for (let i = 0; i < N; i++){
+      let x, y, z, col;
+      if (tipo === 'spirale' || tipo === 'lenticolare'){
+        const fb = tipo === 'lenticolare' ? 0.45 : 0.22;
+        if (rnd() < fb){ x = gauss() * 0.13; y = gauss() * 0.08; z = gauss() * 0.13; col = caldo; }
+        else {
+          const r = 0.08 + Math.min(1, -Math.log(1 - rnd() * 0.97) * 0.3);
+          let a;
+          if (tipo === 'spirale'){
+            const b = gx.bracci || 2, k = Math.floor(rnd() * b);
+            a = k * 2 * Math.PI / b + Math.log(r / 0.08) / Math.max(gx.tanP || 0.3, 0.3) + gauss() * 0.3 * (0.4 + r);
+            col = rnd() < 0.65 ? freddo : [1, 0.95, 0.9];
+          } else { a = rnd() * 7; col = caldo; }
+          x = Math.cos(a) * r; z = Math.sin(a) * r; y = gauss() * 0.025;
+        }
+      } else if (tipo === 'irregolare'){
+        const k = Math.floor(rnd() * 5), r2 = generatore(hashStr(gx.nome + '/nube ' + k)); r2(); r2();
+        const cx = (r2() - 0.5) * 1.1, cz = (r2() - 0.5) * 0.8, s = 0.12 + r2() * 0.2;
+        x = cx + gauss() * s * 1.3; z = cz + gauss() * s; y = gauss() * 0.06; col = rnd() < 0.7 ? freddo : [1, 0.9, 0.8];
+      } else {   // ellittica o nana sferoidale
+        const q = gx.q || 0.7, s = tipo === 'nana' ? 0.38 : 0.32;
+        x = gauss() * s; y = gauss() * s * q; z = gauss() * s; col = caldo;
+      }
+      const l = 0.55 + rnd() * 0.45;
+      p[i * 3] = x; p[i * 3 + 1] = y; p[i * 3 + 2] = z;
+      c[i * 3] = col[0] * tinta[0] * l; c[i * 3 + 1] = col[1] * tinta[1] * l; c[i * 3 + 2] = col[2] * tinta[2] * l;
+    }
+    if (tipo === 'irregolare'){   // centrata nella vista
+      let mx = 0, mz = 0;
+      for (let i = 0; i < N; i++){ mx += p[i * 3]; mz += p[i * 3 + 2]; }
+      mx /= N; mz /= N;
+      for (let i = 0; i < N; i++){ p[i * 3] -= mx; p[i * 3 + 2] -= mz; }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(p, 3)); geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    const punto = tela(32, 32, (g) => { const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); });
+    perno.add(new THREE.Points(geo, new THREE.PointsMaterial({size: tipo === 'nana' ? 0.05 : 0.04, map: punto, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: tipo === 'nana' ? 0.7 : 0.85})));
+    const g = new THREE.Group(); g.add(perno);
+    g.add(alone([caldo[0] * tinta[0], caldo[1] * tinta[1], caldo[2] * tinta[2]], tipo === 'nana' ? 0.25 : tipo === 'irregolare' ? 0.3 : 0.5, tipo === 'spirale' || tipo === 'lenticolare' ? 0.9 : tipo === 'irregolare' ? 1.2 : 1.6));
+    return {g, est: tipo === 'spirale' || tipo === 'lenticolare' ? 0.85 : 0.95, inclina: tipo === 'spirale' || tipo === 'lenticolare' || tipo === 'irregolare' ? 0.75 : 0.35};
+  }
+  let incl = 0.25;
+  function costruisci(x){
+    if (!prepara3D()) return;
+    svuota();
+    const o = x.o;
+    let r;
+    if (x.tipo === 'galassia') r = costruisciGalassia(o);
+    else if (x.tipo === 'buco') r = costruisciBuco();
+    else if (x.tipo === 'stella') r = costruisciStella(o.col, hashStr(o.id || o.nome));
+    else if (x.tipo === 'solare' && o.sole) r = costruisciStella([1, 0.86, 0.55], 77);
+    else r = costruisciPianeta(o, x.tipo === 'solare');
+    gruppo = r.g; scena.add(gruppo);
+    incl = r.inclina !== undefined ? r.inclina : 0.25; alza = 0; giro = 0;
+    autoV = x.tipo === 'galassia' ? 0.12 : x.tipo === 'buco' ? 0.5 : 0.3;
+    cam.userData.d = r.est * 1.15 / Math.sin(cam.fov * GRADI / 2);
+  }
+  function misura(){
+    lato = Math.max(150, Math.min(280, innerHeight * 0.36, innerWidth - 420));
+    if (innerWidth < 640) lato = Math.max(120, Math.min(200, innerWidth - 60));
+    if (rend){ rend.setSize(lato, lato); cam.aspect = 1; cam.updateProjectionMatrix(); }
+    else { cv.style.width = cv.style.height = lato + 'px'; }
+    el.querySelector('#sc3Testi').style.width = Math.max(200, Math.min(330, innerWidth - lato - 70)) + 'px';
+    el.querySelector('#sc3Dati').style.maxHeight = Math.max(lato - 70, Math.min(innerHeight * 0.62, 440) - 80) + 'px';
+  }
+  function disegna(t){
+    anima = 0;
+    if (el.style.display === 'none' || !rend || !gruppo) return;
+    anima = requestAnimationFrame(disegna);
+    if (t - ultimo < 33) return;   // al massimo 30 fotogrammi al secondo
+    const dt = Math.min(0.1, (t - ultimo) / 1000); ultimo = t;
+    if (!trascina) giro += autoV * dt;
+    perno.rotation.y = giro;
+    const d = cam.userData.d || 4, a = incl + alza;
+    cam.position.set(0, Math.sin(a) * d, Math.cos(a) * d); cam.lookAt(0, 0, 0);
+    gruppo.children.forEach(m => { if (m.userData.guarda) m.quaternion.copy(cam.quaternion); });
+    rend.render(scena, cam);
+  }
+
+  // ---- mostrare e nascondere ----
+  let attuale = null, chiusaA = null;
+  function mostra(x){
+    if (!x) return;
+    attuale = x;
+    const dati = datiDi(x);
+    el.querySelector('#sc3Nome').textContent = x.o.nome;
+    el.querySelector('#sc3Tipo').innerHTML = esc(dati.tipo) + (dati.nota ? '<br><i style="color:#a8b8d8">' + esc(dati.nota) + '</i>' : '');
+    el.querySelector('#sc3Dati').innerHTML = '<table>' + dati.righe.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${b}</td></tr>`).join('') + '</table>';
+    el.style.display = 'flex'; bApri.style.display = 'none';
+    misura();
+    try { costruisci(x); } catch (e){ console.warn('scheda 3D', e); }
+    if (!anima) anima = requestAnimationFrame(disegna);
+  }
+  function nascondi(){ el.style.display = 'none'; attuale = null; }
+  el.querySelector('#sc3Chiudi').onclick = () => { chiusaA = obiettivo; nascondi(); };
+  bApri.onclick = () => { const x = daObiettivo(obiettivo); if (x) mostra(x); };
+  // girare trascinando
+  let trascina = null;
+  cv.addEventListener('pointerdown', e => { trascina = {x: e.clientX, y: e.clientY, g: giro, a: alza}; cv.classList.add('giro'); cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => {
+    if (!trascina) return;
+    giro = trascina.g + (e.clientX - trascina.x) * 0.012;
+    alza = Math.max(-1.2 - incl, Math.min(1.2 - incl, trascina.a + (e.clientY - trascina.y) * 0.01));
+  });
+  const lascia = () => { trascina = null; cv.classList.remove('giro'); };
+  cv.addEventListener('pointerup', lascia); cv.addEventListener('pointercancel', lascia);
+  // spostare la scheda tenendo il nome
+  const titolo = el.querySelector('#sc3Nome');
+  titolo.addEventListener('pointerdown', e => {
+    const r = el.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const muovi = ev => {
+      el.style.left = Math.max(0, Math.min(innerWidth - 80, ev.clientX - dx)) + 'px';
+      el.style.top = Math.max(0, Math.min(innerHeight - 40, ev.clientY - dy)) + 'px'; el.style.bottom = 'auto';
+    };
+    const fine = () => { removeEventListener('pointermove', muovi); removeEventListener('pointerup', fine); };
+    addEventListener('pointermove', muovi); addEventListener('pointerup', fine);
+    e.preventDefault();
+  });
+  addEventListener('resize', () => { if (el.style.display !== 'none') misura(); });
+
+  // ---- guarda la destinazione: quando cambia con una mappa aperta, mostra la sua scheda ----
+  let visto = typeof obiettivo === 'undefined' ? null : obiettivo;
+  setInterval(() => {
+    const mappa = mappaAperta || mappaGalAperta;
+    if (!mappa){
+      if (el.style.display !== 'none') nascondi();
+      bApri.style.display = 'none';
+      visto = obiettivo; chiusaA = null;
+      return;
+    }
+    if (obiettivo !== visto){
+      visto = obiettivo;
+      if (obiettivo){ const x = daObiettivo(obiettivo); if (x) mostra(x); else nascondi(); }
+      else nascondi();
+    }
+    bApri.style.display = el.style.display === 'none' && obiettivo && daObiettivo(obiettivo) ? 'block' : 'none';
+    // i dati che cambiano (distanza da te) si aggiornano ogni tanto
+  }, 150);
+  return {mostra: (o, s) => mostra(capisci(o, s)), nascondi, daObiettivo, datiDi, capisci, attuale: () => attuale};
+})();
+// ==== SCHEDA 3D FINE ====
 apriMenu();
 ciclo();
 </script>
