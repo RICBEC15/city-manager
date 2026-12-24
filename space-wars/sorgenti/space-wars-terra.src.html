@@ -7,6 +7,7 @@
   html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:Segoe UI,Arial,sans-serif;user-select:none}
   #info{position:fixed;left:12px;top:12px;color:#fff;background:rgba(0,0,0,.45);padding:10px 14px;border-radius:8px;font-size:14px;line-height:1.5;pointer-events:none}
   #infoMini{position:fixed;left:12px;top:12px;color:#fff;background:rgba(0,0,0,.35);padding:4px 10px;border-radius:6px;font-size:13px;pointer-events:none;display:none;opacity:.8}
+  #mirino{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:rgba(255,255,255,.85);box-shadow:0 0 3px #000,0 0 1px #000;pointer-events:none;display:none;z-index:4}
   #autoAvanti{position:fixed;left:50%;top:12px;transform:translateX(-50%);color:#bff0ff;background:rgba(0,40,70,.6);padding:5px 14px;border-radius:8px;font-size:14px;font-weight:bold;pointer-events:none;display:none}
   #menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:flex-start;padding-left:8vw;color:#fff;background:#000 url(data:image/jpeg;base64,SFONDO) center/cover no-repeat;z-index:10}
   .pannello{background:rgba(0,0,0,.5);backdrop-filter:blur(3px);border:1px solid rgba(255,200,140,.25);padding:28px 36px;border-radius:14px;min-width:340px;text-align:center}
@@ -66,10 +67,12 @@
   G: mappa della Via Lattea<br>
   O: mostra / nascondi le orbite<br>
   R: avanti da solo (attiva / disattiva, S ferma)<br>
+  V: prima persona / terza persona<br>
   H: nascondi questa tabella<br>
   Esc: menu
 </div>
 <div id="infoMini">H: mostra i comandi</div>
+<div id="mirino"></div>
 <div id="autoAvanti">▶ Avanti da solo (R per fermare)</div>
 <div id="menu">
   <div class="pannello" id="pPrincipale">
@@ -99,6 +102,7 @@
     <div class="riga"><span>Nuvole</span><input type="checkbox" id="iNuvole"></div>
     <div class="riga"><span>Orbite dei pianeti</span><input type="checkbox" id="iOrbite"></div>
     <div class="riga"><span>Mostra comandi a schermo</span><input type="checkbox" id="iComandi"></div>
+    <div class="riga"><span>Visuale in prima persona (tasto V)</span><input type="checkbox" id="iPrima"></div>
     <button class="secondario" data-indietro>Indietro</button>
   </div>
 </div>
@@ -133,7 +137,7 @@ const GRADI = Math.PI / 180;
 function leggi(chiave){ try { return JSON.parse(localStorage.getItem(chiave)); } catch(e){ return null; } }
 function scrivi(chiave, valore){ try { localStorage.setItem(chiave, JSON.stringify(valore)); return true; } catch(e){ return false; } }
 const PREF = 'spaceWarsTerra_';
-const imp = Object.assign({mouse:false, sens:5, inverti:false, ombre:true, nuvole:true, comandi:true, giorno:2, orbite:true}, leggi(PREF+'impostazioni') || {});
+const imp = Object.assign({mouse:false, sens:5, inverti:false, ombre:true, nuvole:true, comandi:true, giorno:2, orbite:true, primaPersona:false}, leggi(PREF+'impostazioni') || {});
 
 // ---------- Immagini incluse nel file ----------
 function immagine(b64, tipo){
@@ -2039,6 +2043,7 @@ function camminaCorpo(dt){
     pos.sub(c.w).setLength(Rs + alt).add(c.w);
     guarda.lerp(tmp, Math.min(1, dt * 10));
   }
+  if (primaPersona) guarda.copy(avanti);
   su.copy(pos).sub(c.w).normalize();
   tangente(rif, su); tangente(guarda, su);
   // su e giù, con la gravità di questo corpo (sulla Luna si salta 6 volte più in alto)
@@ -2467,11 +2472,14 @@ scene.add(omino);
 const gambaSx = arto(0.90, 0.15, pantaloni, -0.10, 0.90, corpo, scarpe);
 const gambaDx = arto(0.90, 0.15, pantaloni,  0.10, 0.90, corpo, scarpe);
 pezzo(new THREE.BoxGeometry(0.40, 0.60, 0.22), maglia, 0, 1.20, 0, corpo);
-pezzo(new THREE.CylinderGeometry(0.05, 0.05, 0.06, 8), pelle, 0, 1.53, 0, corpo);
-pezzo(new THREE.BoxGeometry(0.22, 0.24, 0.24), pelle, 0, 1.68, 0, corpo);
-pezzo(new THREE.BoxGeometry(0.23, 0.05, 0.25), capelli, 0, 1.775, -0.005, corpo);
-pezzo(new THREE.BoxGeometry(0.04, 0.04, 0.01), scarpe, -0.05, 1.70, 0.121, corpo);
-pezzo(new THREE.BoxGeometry(0.04, 0.04, 0.01), scarpe,  0.05, 1.70, 0.121, corpo);
+// la testa ha materiali suoi: in prima persona non si vede (sarebbe davanti agli occhi) ma la sua ombra resta
+const pelleTesta = pelle.clone(), capelliTesta = capelli.clone(), occhiTesta = scarpe.clone();
+const MAT_TESTA = [pelleTesta, capelliTesta, occhiTesta];
+pezzo(new THREE.CylinderGeometry(0.05, 0.05, 0.06, 8), pelleTesta, 0, 1.53, 0, corpo);
+pezzo(new THREE.BoxGeometry(0.22, 0.24, 0.24), pelleTesta, 0, 1.68, 0, corpo);
+pezzo(new THREE.BoxGeometry(0.23, 0.05, 0.25), capelliTesta, 0, 1.775, -0.005, corpo);
+pezzo(new THREE.BoxGeometry(0.04, 0.04, 0.01), occhiTesta, -0.05, 1.70, 0.121, corpo);
+pezzo(new THREE.BoxGeometry(0.04, 0.04, 0.01), occhiTesta,  0.05, 1.70, 0.121, corpo);
 const braccioSx = arto(0.62, 0.11, maglia, -0.26, 1.47, corpo);
 const braccioDx = arto(0.62, 0.11, maglia,  0.26, 1.47, corpo);
 pezzo(new THREE.BoxGeometry(0.10,0.10,0.10), pelle, 0, -0.66, 0, braccioSx);
@@ -2493,6 +2501,8 @@ luceAmbiente.layers.enable(1); sole.layers.enable(1);
 const pos = new THREE.Vector3(), rif = new THREE.Vector3(), guarda = new THREE.Vector3();
 let velSu = 0, aTerra = true, fase = 0, volo = false, piega = 0, livelloSuolo = SUOLO_TERRA;
 let yawCam = 0, pitchCam = 0.35, distCam = 4.5;
+// prima persona (tasto V): la telecamera sta negli occhi del personaggio, ovunque (a piedi, in volo, nelle navi)
+let primaPersona = false, pitchTerza = 0.35;
 let inPartita = false, inPausa = true;
 const su = new THREE.Vector3(), avanti = new THREE.Vector3(), destra = new THREE.Vector3(), sinistra = new THREE.Vector3(), tmp = new THREE.Vector3();
 
@@ -2520,6 +2530,7 @@ function entraVolo(){
   avanti.copy(rif).multiplyScalar(Math.cos(yawCam)).addScaledVector(sinistra, Math.sin(yawCam));
   tangente(avanti, su);
   orient.setFromRotationMatrix(mBase.makeBasis(tmp.crossVectors(su, avanti), su, avanti));
+  if (primaPersona) orient.multiply(qTmp.setFromAxisAngle(ASSE_X, pitchCam));   // in prima persona continui a guardare in su o in giù
   velV.set(0,0,0); mouseX = mouseY = 0;
   assiVolo();
 }
@@ -2530,7 +2541,10 @@ function esciVolo(){
   guarda.copy(fO);
   if (Math.abs(fO.dot(su)) > 0.97) guarda.copy(uO).multiplyScalar(-Math.sign(fO.dot(su)));   // guardavi dritto giù o su
   tangente(guarda, su);
-  rif.copy(guarda); yawCam = 0; pitchCam = 0.35; velSu = 0;
+  rif.copy(guarda); yawCam = 0; velSu = 0;
+  pitchTerza = 0.35;
+  pitchCam = primaPersona ? Math.asin(Math.max(-1, Math.min(1, -fO.dot(su)))) : 0.35;   // in prima persona guardi ancora dove guardavi
+  limitaPitch();
   if (suCorpo) salvaLocale();
 }
 let velAttuale = 0;
@@ -2594,7 +2608,7 @@ function voloLibero(dt){
 }
 
 function statoAttuale(){
-  return {R, giorno:angoloGiorno, tempo:tempoGiorni, p:pos.toArray(), rif:rif.toArray(), guarda:guarda.toArray(), volo, q:orient.toArray(), yawCam, pitchCam, distCam, data:Date.now(), gal: statoGalassia()};
+  return {R, giorno:angoloGiorno, tempo:tempoGiorni, p:pos.toArray(), rif:rif.toArray(), guarda:guarda.toArray(), volo, q:orient.toArray(), yawCam, pitchCam: primaPersona ? pitchTerza : pitchCam, distCam, data:Date.now(), gal: statoGalassia()};
 }
 function applicaStato(s){
   angoloGiorno = s.giorno || 0;
@@ -2605,6 +2619,7 @@ function applicaStato(s){
   if (s.data && (s.R || 50000) !== R) pos.multiplyScalar(R / (s.R || 50000));   // salvataggio fatto con una Terra di altra misura
   volo = !!s.volo; velSu = 0;
   yawCam = s.yawCam; pitchCam = s.pitchCam; distCam = s.distCam;
+  if (primaPersona){ pitchTerza = pitchCam; pitchCam = 0.1; }
   su.copy(pos).normalize();
   if (volo){ if (s.q) { orient.fromArray(s.q); assiVolo(); velV.set(0,0,0); } else entraVolo(); }
   caricaSuolo(s.gal || {}, volo);   // in piedi su un altro pianeta o una luna
@@ -2735,8 +2750,22 @@ function impostaAutoAvanti(v){
   autoAvanti = v;
   document.getElementById('autoAvanti').style.display = v ? 'block' : 'none';
 }
+// prima / terza persona (tasto V): in prima persona la testa non si disegna (resta la sua ombra) e c'è un mirino al centro
+function impostaPrimaPersona(v){
+  if (v !== primaPersona){
+    if (v){ pitchTerza = pitchCam; pitchCam = 0.1; }      // si guarda quasi dritto davanti
+    else pitchCam = pitchTerza;
+  }
+  primaPersona = v;
+  for (const m of MAT_TESTA){ m.colorWrite = !v; m.depthWrite = !v; }
+  limitaPitch();
+  imp.primaPersona = v; iPrima.checked = v;
+}
 iSens.value = imp.sens; iInverti.checked = imp.inverti; iOmbre.checked = imp.ombre; iComandi.checked = imp.comandi;
 iMouse.checked = imp.mouse; iNuvole.checked = imp.nuvole;
+const iPrima = document.getElementById('iPrima');
+impostaPrimaPersona(!!imp.primaPersona);
+iPrima.onchange = () => { impostaPrimaPersona(iPrima.checked); scrivi(PREF+'impostazioni', imp); };
 iSens.oninput = () => { imp.sens = +iSens.value; applicaImpostazioni(); };
 iMouse.onchange = () => { imp.mouse = iMouse.checked; applicaImpostazioni(); };
 iInverti.onchange = () => { imp.inverti = iInverti.checked; applicaImpostazioni(); };
@@ -2766,6 +2795,10 @@ addEventListener('keydown', e => {
   if (inPausa) return;
   if (e.code === 'KeyM' && !e.repeat){ apriMappa(); return; }
   if (e.code === 'KeyH' && !e.repeat){ imp.comandi = !imp.comandi; iComandi.checked = imp.comandi; mostraComandi(); scrivi(PREF+'impostazioni', imp); }
+  if (e.code === 'KeyV' && !e.repeat){
+    impostaPrimaPersona(!primaPersona); scrivi(PREF+'impostazioni', imp);
+    avviso(primaPersona ? 'Prima persona: guardi con gli occhi del personaggio (V per tornare)' : 'Terza persona');
+  }
   if (e.code === 'KeyR' && !e.repeat){ impostaAutoAvanti(!autoAvanti); avviso(autoAvanti ? 'Avanti da solo: acceso (R o S per fermarti)' : 'Avanti da solo: spento'); }
   if (e.code === 'KeyS' && autoAvanti){ impostaAutoAvanti(false); avviso('Avanti da solo: spento'); }
   if (e.code === 'KeyO' && !e.repeat){ imp.orbite = !imp.orbite; iOrbite.checked = imp.orbite; applicaImpostazioni(); avviso(imp.orbite ? 'Orbite visibili' : 'Orbite nascoste'); }
@@ -2781,7 +2814,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { tasti[e.code] = false; });
 renderer.domElement.onclick = () => { if (!inPausa && !document.pointerLockElement) bloccaMouse(); };
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !inPausa && !mappaAperta) apriMenu(); });
-function limitaPitch(){ pitchCam = volo ? Math.max(-1.2, Math.min(1.45, pitchCam)) : Math.max(-0.2, Math.min(1.3, pitchCam)); }
+function limitaPitch(){ pitchCam = primaPersona && !volo ? Math.max(-1.45, Math.min(1.45, pitchCam)) : volo ? Math.max(-1.2, Math.min(1.45, pitchCam)) : Math.max(-0.2, Math.min(1.3, pitchCam)); }
 addEventListener('mousemove', e => {
   if (!imp.mouse || !document.pointerLockElement || inPausa) return;
   if (volo){ mouseX += e.movementX; mouseY += e.movementY; return; }
@@ -2791,12 +2824,13 @@ addEventListener('mousemove', e => {
   limitaPitch();
 });
 addEventListener('wheel', e => {
-  if (inPausa) return;
+  if (inPausa || primaPersona) return;   // in prima persona la telecamera è negli occhi: niente zoom
   distCam = Math.max(2, Math.min(volo || !aTerra ? R * 3 : 15, distCam * Math.exp(e.deltaY * (distCam > 50 ? 0.003 : 0.001))));
 });
 
 // ---------- Ciclo di gioco ----------
 const orologio = new THREE.Clock();
+const elMirino = document.getElementById('mirino');
 function ciclo(){
   const dt = Math.min(orologio.getDelta(), 0.05);
   if (!inPausa) aggiorna(dt);
@@ -2818,6 +2852,8 @@ function ciclo(){
     segno.style.display = 'none';
     elBersaglio.style.display = 'none';
   }
+  const vMirino = primaPersona && inPartita && !inPausa ? 'block' : 'none';
+  if (elMirino.style.display !== vMirino) elMirino.style.display = vMirino;
   renderizza();
   requestAnimationFrame(ciclo);
 }
@@ -2888,6 +2924,7 @@ function aggiorna(dt){
     // il personaggio si gira piano verso dove cammina
     guarda.lerp(tmp, Math.min(1, dt * 10));
   }
+  if (primaPersona) guarda.copy(avanti);   // in prima persona il corpo è girato dove guardi
   su.copy(pos).normalize();
   tangente(rif, su); tangente(guarda, su);
 
@@ -2938,6 +2975,7 @@ function oraLocale(lon){
 const NOMI_TERRENO = {mare:'Mare', ghiaccio:'Ghiaccio', bosco:'Bosco', deserto:'Deserto', prato:'Terra'};
 let ultimoTesto = '';
 const destraO = new THREE.Vector3(), mat3 = new THREE.Matrix4(), occhio = new THREE.Vector3(), centro = new THREE.Vector3();
+const dirPP = new THREE.Vector3();   // prima persona: dove guardano gli occhi
 function disegna(dt){
   omino.visible = true;
   suDi(pos, su);
@@ -2946,29 +2984,46 @@ function disegna(dt){
     // in volo: personaggio orientato liberamente, telecamera dietro di lui
     assiVolo();
     omino.quaternion.copy(orient);
-    centro.copy(pos).addScaledVector(uO, 0.7).addScaledVector(fO, 0.4);
-    occhio.copy(centro).addScaledVector(fO, -Math.cos(0.28) * distCam).addScaledVector(uO, Math.sin(0.28) * distCam);
+    if (primaPersona){
+      // prima persona: occhi sulla testa (che in volo si piega in avanti col corpo), si guarda dove si vola.
+      // Il personaggio non si disegna: in volo avresti solo le braccia alzate davanti agli occhi
+      occhio.copy(pos).addScaledVector(uO, 1.70 * Math.cos(piega)).addScaledVector(fO, 1.70 * Math.sin(piega) + 0.13);
+      dirPP.copy(fO);
+      omino.visible = false;
+    } else {
+      centro.copy(pos).addScaledVector(uO, 0.7).addScaledVector(fO, 0.4);
+      occhio.copy(centro).addScaledVector(fO, -Math.cos(0.28) * distCam).addScaledVector(uO, Math.sin(0.28) * distCam);
+    }
     camera.up.copy(uO);
   } else {
     // personaggio: in piedi lungo "su", girato verso "guarda"
     destraO.crossVectors(su, guarda);
     mat3.makeBasis(destraO, su, guarda);
     omino.quaternion.setFromRotationMatrix(mat3);
-    // telecamera dietro al personaggio
     sinistra.crossVectors(su, rif);
     avanti.copy(rif).multiplyScalar(Math.cos(yawCam)).addScaledVector(sinistra, Math.sin(yawCam));
-    centro.copy(pos).addScaledVector(su, 1.5);
-    occhio.copy(centro).addScaledVector(avanti, -Math.cos(pitchCam) * distCam).addScaledVector(su, Math.sin(pitchCam) * distCam);
+    if (primaPersona){
+      // prima persona: telecamera negli occhi (1,70 m, appena davanti alla faccia), la testa ondeggia un po' camminando.
+      // Guardando in basso vedi il tuo corpo e le gambe
+      const ondeggia = aTerra ? Math.abs(Math.sin(fase)) * 0.035 : 0;
+      occhio.copy(pos).addScaledVector(su, 1.67 + ondeggia).addScaledVector(avanti, 0.13);
+      dirPP.copy(avanti).multiplyScalar(Math.cos(pitchCam)).addScaledVector(su, -Math.sin(pitchCam));
+    } else {
+      // telecamera dietro al personaggio
+      centro.copy(pos).addScaledVector(su, 1.5);
+      occhio.copy(centro).addScaledVector(avanti, -Math.cos(pitchCam) * distCam).addScaledVector(su, Math.sin(pitchCam) * distCam);
+    }
     camera.up.copy(su);
   }
   fuoriDaiCorpi(occhio);   // la telecamera non va sotto terra e non entra nei pianeti
+  if (primaPersona) centro.copy(occhio).add(dirPP);
   camera.position.copy(occhio);
   camera.lookAt(centro);
   const altCam = occhio.length() - R;
-  camera.near = Math.max(0.1, Math.min(2e6, piuVicino(occhio)[1] * 0.02));
+  camera.near = Math.max(primaPersona ? 0.05 : 0.1, Math.min(2e6, piuVicino(occhio)[1] * 0.02));
   camera.updateProjectionMatrix();
   // se la telecamera è vicina al personaggio ma lontana dalla Terra, lo disegniamo a parte (altrimenti sparirebbe)
-  doppio = camera.near > occhio.distanceTo(centro) * 0.3;
+  doppio = primaPersona ? omino.visible && camera.near > 0.12 : camera.near > occhio.distanceTo(centro) * 0.3;
   cielo.position.copy(camera.position);
   cielo.scale.setScalar(Math.max(1, camera.near * 4 / 20000));   // le stelle restano sempre dietro a tutto
 
@@ -3261,6 +3316,7 @@ function aggiornaArrivo(dt){
 const segno = document.getElementById('segno');
 let doppio = false;
 function aggiornaSegno(){
+  if (primaPersona){ segno.style.display = 'none'; return; }   // in prima persona sei tu la telecamera
   tmp.copy(pos).addScaledVector(volo ? uO : su, 0.9);
   const d = camera.position.distanceTo(tmp);
   const px = ALTEZZA / (2 * d * Math.tan(camera.fov * GRADI / 2)) * innerHeight;   // quanto è alto sullo schermo
@@ -3623,7 +3679,7 @@ function renderizza(){
   renderer.render(scene, camera);
   omino.visible = true;
   const n = camera.near, f = camera.far, dd = camera.position.distanceTo(omino.position);
-  camera.near = Math.max(0.05, dd * 0.1); camera.far = dd * 10 + 50; camera.updateProjectionMatrix();
+  camera.near = primaPersona ? 0.05 : Math.max(0.05, dd * 0.1); camera.far = dd * 10 + 50; camera.updateProjectionMatrix();
   camera.layers.set(1);
   renderer.autoClear = false; renderer.shadowMap.autoUpdate = false;
   renderer.clearDepth();
