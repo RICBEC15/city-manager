@@ -1031,6 +1031,44 @@ const GALASSIE = (function(){
     ['M87 (Virgo A)', 'M87', 12.5137, 12.391, 53500000, 'ellittica', 1e12, 66000, 20, 155,
       {descr: 'galassia ellittica gigante: al centro c\'è il primo buco nero fotografato', q: 0.85, buco: ['M87*', 6.5e9]}]
   ];
+  // --- 5 galassie nuove (24 dic, Riccardo: "galassie nuove con pianeti e stelle tutte loro, 4/5 per riempire lo spazio vuoto") ---
+  // Inventate, messe negli spazi vuoti del Gruppo Locale (tra la Via Lattea, Andromeda e il Triangolo). Ognuna ha un carattere
+  // suo (car): che stelle ci sono (stelle = probabilità cumulate per livello, come TIPI), quanto sono caldi i pianeti (caldo),
+  // quanti mari (oce, oceMin, oceMax), quanti giganti gassosi tra i pianeti freddi (gas), colori dei pianeti (tinta), anelli e le sillabe dei nomi delle sue stelle.
+  //   nome, corto, posizione [x, y, z] (anni luce, come SOLE_G), asse del disco, tipo, stelle, raggio (al), altro
+  const NUOVE = [
+    ['Galassia Zaffiro', 'Zaffiro', [-878000, 250000, 746000], [0.2, 1, 0.1], 'spirale', 6e10, 32000,
+      {descr: 'galassia a spirale con tre bracci, piena di giovani stelle azzurre', bulbo: 0.08, passo: 18, bracci: 3, giov: 3,
+       tinta: [0.72, 0.88, 1.3], buco: ['Zaffiro*', 3e7],
+       car: {stelle: [[0.5, 0.66, 0.8, 0.97, 1], [0.55, 0.65, 1], [0.55, 0.65, 1]], caldo: 1.15, tinta: 215, anelli: 0.5,
+             sillabe: ['ae','zu','li','sel','ny','ara','vi','sa','el','ri','cyr','ua','io','len','me','thi','al','sy']}}],
+    ['Nube Smeraldo', 'Smeraldo', [-414000, -150000, -1380000], [0.5, 1, 0.3], 'irregolare', 8e9, 12000,
+      {descr: 'galassia irregolare piena di pianeti abitabili con oceani', giov: 2.5,
+       tinta: [0.8, 1.25, 0.82],
+       car: {stelle: [[0.4, 0.68, 0.93, 0.99, 1]], caldo: 1, oce: 0.97, oceMin: 175, oceMax: 400, tinta: 140,
+             sillabe: ['ve','lin','ta','mo','ri','sel','an','du','fi','na','ol','em','ra','ui','ber','wen','lo','ea']}}],
+    ['Galassia Brace', 'Brace', [-1458000, -400000, 166000], [0.3, 1, 0.2], 'ellittica', 2e11, 40000,
+      {descr: 'galassia ellittica di vecchie stelle rosse, con pianeti roventi di lava e deserti', q: 0.75,
+       tinta: [1.3, 0.78, 0.55], buco: ['Brace*', 9e8],
+       car: {stelle: [[0.88, 0.97, 0.985, 0.99, 1]], caldo: 4, tinta: 15,
+             sillabe: ['kor','gra','thul','dur','mak','rog','ash','zag','bra','kru','ok','gor','um','tar','vok','dra','ur','kag']}}],
+    ['Galassia Cristallo', 'Cristallo', [398000, 600000, -2153000], [1, 0.5, 0.2], 'lenticolare', 3e10, 22000,
+      {descr: 'galassia lenticolare gelida: quasi tutti i suoi pianeti sono di ghiaccio', bulbo: 0.45,
+       tinta: [0.85, 1.02, 1.25],
+       car: {stelle: [[0.6, 0.8, 0.9, 0.97, 1]], caldo: 0.45, gas: 0.12, tinta: 190, anelli: 0.6,
+             sillabe: ['kri','sty','ix','fro','yl','ske','nev','is','al','vin','tre','glas','ea','sil','or','bri','ny','que']}}],
+    ['Galassia Ametista', 'Ametista', [-1613000, 300000, -646000], [-0.15, 1, 0.2], 'spirale', 1.2e11, 48000,
+      {descr: 'galassia a spirale con quattro bracci, piena di giganti viola con gli anelli', bulbo: 0.15, passo: 16, bracci: 4,
+       tinta: [1.12, 0.8, 1.3], buco: ['Ametista*', 1.2e8],
+       car: {stelle: [[0.7, 0.84, 0.93, 0.99, 1]], caldo: 1, tinta: 285, anelli: 0.85,
+             sillabe: ['ama','thy','or','mel','is','vio','pha','ne','ru','sha','ka','li','em','dor','ys','lae','ri','on']}}]
+  ];
+  for (const [nome, corto, G, asse, tipo, N, R, x] of NUOVE){
+    const v = [G[0] - SOLE_G[0], G[1] - SOLE_G[1], G[2] - SOLE_G[2]], d = Math.hypot(v[0], v[1], v[2]);
+    const e = [0, 1, 2].map(q => (MAT_EQ_G[0][q] * v[0] + MAT_EQ_G[1][q] * v[1] + MAT_EQ_G[2][q] * v[2]) / d);   // in coordinate equatoriali
+    const ra = ((Math.atan2(e[1], e[0]) / GRADI + 360) % 360) / 15, dec = Math.asin(e[2]) / GRADI;
+    lista.push([nome, corto, ra, dec, d, tipo, N, R, 0, 0, Object.assign({asse}, x)]);
+  }
   const NOMI_TIPO = {spirale: 'galassia a spirale', irregolare: 'galassia irregolare', ellittica: 'galassia ellittica',
                      nana: 'galassia nana sferoidale', lenticolare: 'galassia lenticolare'};
   const rot = e => MAT_EQ_G.map(r => r[0] * e[0] + r[1] * e[1] + r[2] * e[2]);
@@ -1044,7 +1082,12 @@ const GALASSIE = (function(){
     const m = [0, 1, 2].map(q => Math.cos(P) * nord[q] + Math.sin(P) * est[q]);
     const kk = croce(s, m);
     const n = [0, 1, 2].map(q => Math.cos(I) * s[q] + Math.sin(I) * kk[q]);
-    const e1 = rot(m), nG = rot(n), e2 = croce(nG, e1), sG = rot(s);
+    let e1 = rot(m), nG = rot(n);
+    if (x.asse){   // le galassie nuove: asse del disco dato direttamente (coordinate della galassia)
+      const l = Math.hypot(x.asse[0], x.asse[1], x.asse[2]); nG = x.asse.map(q => q / l);
+      const t = croce(nG, [0, 0, 1]), lt = Math.hypot(t[0], t[1], t[2]); e1 = t.map(q => q / lt);
+    }
+    const e2 = croce(nG, e1), sG = rot(s);
     const g = {nome, corto, tipo, descrTipo: NOMI_TIPO[tipo], descr: x.descr || NOMI_TIPO[tipo], N, R, dist: d, k,
                c: [SOLE_G[0] + sG[0] * d, SOLE_G[1] + sG[1] * d, SOLE_G[2] + sG[2] * d], e1, e2, n: nG,
                rb: 1.6 * R, disco: tipo === 'spirale' || tipo === 'irregolare' || tipo === 'lenticolare'};
@@ -1056,7 +1099,7 @@ const GALASSIE = (function(){
       const fb = x.bulbo || 0;
       g.sig = g.Rd * (tipo === 'lenticolare' ? 0.5 : 0.3);
       g.tanP = tipo === 'spirale' ? Math.tan((x.passo || 14) * GRADI) : tipo === 'irregolare' ? Math.tan(35 * GRADI) : 0;
-      g.bracci = tipo === 'irregolare' ? 1 : 2;
+      g.bracci = x.bracci || (tipo === 'irregolare' ? 1 : 2);
       g.giov = x.giov || (tipo === 'irregolare' ? 2 : tipo === 'lenticolare' ? 0.15 : 1);
       g.rhoD = (1 - fb) * N / (2 * Math.PI * g.Rd * g.Rd * 2 * g.hz * 0.9);
       g.rhoB = fb * N / (Math.pow(2 * Math.PI, 1.5) * Math.pow(g.sig, 3) / 2);
@@ -1065,9 +1108,30 @@ const GALASSIE = (function(){
       g.rhoE = N / (8 * Math.PI * Math.pow(g.a, 3) * g.q);
     }
     if (x.buco) g.buco = {nome: x.buco[0], massa: x.buco[1]};
+    g.tinta = x.tinta || [1, 1, 1];   // colore della sua luce (le nuove hanno un colore loro)
+    if (x.car){ g.car = x.car; g.nuova = true; }
     return g;
   });
 })();
+// le galassie nuove (inventate) e il loro carattere: stelle, pianeti e nomi tutti loro
+const GALASSIE_NUOVE = GALASSIE.filter(g => g.nuova);
+function galassiaNuovaDi(G){   // in quale galassia nuova si trova un punto (null = in nessuna)
+  for (const g of GALASSIE_NUOVE){
+    const dx = G[0] - g.c[0], dy = G[1] - g.c[1], dz = G[2] - g.c[2];
+    if (dx * dx + dy * dy + dz * dz < g.rb2) return g;
+  }
+  return null;
+}
+function tipoNuova(g, l, u, T){   // il tipo di stella secondo il carattere della galassia (u = lo stesso numero casuale)
+  const p = g.car.stelle[l]; if (!p) return T;
+  const tipi = TIPI_LIV[l];
+  for (let q = 0; q < tipi.length; q++) if (u < p[q]) return tipi[q];
+  return tipi[tipi.length - 1];
+}
+function sillabeDi(G){ const g = GALASSIE_NUOVE.length ? galassiaNuovaDi(G) : null; return g ? g.car.sillabe : null; }
+function ritoccaPianeta(g, c){   // anelli dei giganti secondo la galassia (senza toccare i numeri casuali del sistema)
+  if (g.car.anelli && (c.tipo === 'gassoso' || c.tipo === 'ghiacciato')) c.anelli = hashStr(c.nome + '|anelli') / 2147483647 < g.car.anelli;
+}
 // stelle per anno luce cubo di una galassia, nelle sue coordinate (u, v nel piano del disco, w lungo l'asse)
 function densLocale(g, u, v, w, giovani){
   if (g.disco){
@@ -1180,12 +1244,13 @@ const UNIF_GALASSIE = (function(){
     gE2: v(g => V(g.e2[0], g.e2[1], g.e2[2], g.disco ? g.hz : g.q)),
     gN: v(g => V(g.n[0], g.n[1], g.n[2], g.disco ? 1 : 2)),
     gA: v(g => V(g.disco ? g.rhoD : g.rhoE, g.rhoB || 0, g.sig || 1, g.tanP || 0)),
-    gB: v(g => V(g.R, g.bracci || 2, g.fase, g.giov || 0))
+    gB: v(g => V(g.R, g.bracci || 2, g.fase, g.giov || 0)),
+    gT: v(g => V(g.tinta[0], g.tinta[1], g.tinta[2], 1))
   };
 })();
 const GLSL_GALASSIE = `
     #define NG ${GALASSIE.length}
-    uniform vec4 gC[NG]; uniform vec4 gE1[NG]; uniform vec4 gE2[NG]; uniform vec4 gN[NG]; uniform vec4 gA[NG]; uniform vec4 gB[NG];
+    uniform vec4 gC[NG]; uniform vec4 gE1[NG]; uniform vec4 gE2[NG]; uniform vec4 gN[NG]; uniform vec4 gA[NG]; uniform vec4 gB[NG]; uniform vec4 gT[NG];
     vec3 altreGalassie(vec3 d){   // la luce delle altre galassie lungo la linea di vista (stessa forma delle stelle generate)
       vec3 luce = vec3(0.0);
       for (int k = 0; k < NG; k++){
@@ -1212,7 +1277,7 @@ const GLSL_GALASSIE = `
           } else {
             col = vec3(1.0, 0.85, 0.62) * 0.4 * A.x * exp(-sqrt(u * u + v * v + w * w / (E2.w * E2.w)) / E1.w);
           }
-          luce += col * (0.3 * ds);   // come nella Via Lattea, la polvere ne ferma una parte
+          luce += col * gT[k].rgb * (0.3 * ds);   // come nella Via Lattea, la polvere ne ferma una parte (gT = colore della galassia)
           t += ds;
         }
       }
@@ -1266,10 +1331,11 @@ const TIPO = {BH: {t:'BH', col:[1,0.6,0.3], descr:'buco nero'}};
 TIPI.forEach(T => TIPO[T.t] = T);
 const TIPI_LIV = [0, 1, 2].map(l => TIPI.filter(T => T.l === l));
 const SILLABE = ['ka','ri','to','ve','lo','na','sar','mi','de','qu','zor','an','te','vu','bel','or','ix','sa','ul','pe','dra','ken','lu','mo','tha','gor','e','yl','xan','fi'];
-function nomeCasuale(rnd){
+function nomeCasuale(rnd, sill){
+  sill = sill || SILLABE;   // le galassie nuove hanno sillabe loro
   let n = '';
   const k = 2 + (rnd() < 0.35 ? 1 : 0);
-  for (let i = 0; i < k; i++) n += SILLABE[Math.floor(rnd() * SILLABE.length)];
+  for (let i = 0; i < k; i++) n += sill[Math.floor(rnd() * sill.length)];
   return n[0].toUpperCase() + n.slice(1) + ' ' + (1 + Math.floor(rnd() * 999));
 }
 // una stella: id, G (anni luce), nome (inventato la prima volta che serve), tipo, descr, lum, raggio (m), massa, col
@@ -1280,7 +1346,7 @@ class Stella {
     this.raggio = T.rs ? (T.rs[0] + (T.rs[1] - T.rs[0]) * f) * RAGGIO_SOLE * (0.88 + 0.24 * (hashStr(id + '/r') % 1000003) / 1000003) : RAGGIO_SOLE;
     this.massa = T.m ? T.m[0] + (T.m[1] - T.m[0]) * f : 1;
   }
-  get nome(){ return this._nome || (this._nome = nomeCasuale(generatore(hashStr(this.id)))); }
+  get nome(){ return this._nome || (this._nome = nomeCasuale(generatore(hashStr(this.id)), sillabeDi(this.G))); }
   set nome(v){ this._nome = v; }
 }
 
@@ -1333,6 +1399,7 @@ function generaCella(l, i, j, k){
   let n = Math.floor(media); if (rnd() < media - n) n++;
   const ga = l === 2 ? giovaniAltre(i, j, k, L) : null, nT = n + (ga ? ga.n : 0);   // le luminosissime delle altre galassie
   const vecchia = l === 1 && cellaVecchia((i + 0.5) * L, (j + 0.5) * L, (k + 0.5) * L);
+  const nuova = l < 2 ? galassiaNuovaDi([(i + 0.5) * L, (j + 0.5) * L, (k + 0.5) * L]) : null;   // dentro una galassia nuova
   const G = new Float64Array(3 * nT), lum = new Float32Array(nT), tipo = new Uint8Array(nT), f = new Float32Array(nT);
   const tipi = TIPI_LIV[l];
   let m = 0;
@@ -1345,6 +1412,7 @@ function generaCella(l, i, j, k){
     }
     const u = rnd(); let T = tipi[tipi.length - 1];
     for (const t of tipi) if (u < t.p){ T = t; break; }
+    if (nuova) T = tipoNuova(nuova, l, u, T);
     if (vecchia) T = TIPO.GR;   // nelle galassie ellittiche e nane le stelle grandi sono vecchie giganti rosse
     const ff = rnd(), lm = T.lum[0] * Math.pow(T.lum[1] / T.lum[0], ff);
     // vicino al Sole ci sono solo le stelle vere, e nel cielo della Terra niente stelle inventate più luminose della magnitudine 1,5
@@ -1359,6 +1427,7 @@ function generaCella(l, i, j, k){
       for (let t = 0; t < 40; t++){ x = (i + r2()) * L; y = (j + r2()) * L; z = (k + r2()) * L; if (r2() * ga.mx * 1.3 < densAltre(x, y, z, 1)) break; }
       const u = r2(); let T = tipi[tipi.length - 1];
       for (const t of tipi) if (u < t.p){ T = t; break; }
+      const gn = galassiaNuovaDi([x, y, z]); if (gn) T = tipoNuova(gn, 2, u, T);
       const ff = r2(), lm = T.lum[0] * Math.pow(T.lum[1] / T.lum[0], ff);
       G[3*m] = x; G[3*m+1] = y; G[3*m+2] = z; lum[m] = lm; tipo[m] = T.n; f[m] = ff; m++;
     }
@@ -1534,6 +1603,7 @@ function pianetiDi(st){
   st.pianeti = lista; st.nPianeti = 0;
   if (st.sole || st.buco) return lista;   // il Sistema solare ha i suoi pianeti veri
   const rnd = generatore(hashStr(st.id) + 99); rnd();
+  const nuova = st.G ? galassiaNuovaDi(st.G) : null, car = nuova ? nuova.car : null;   // galassia nuova: pianeti col suo carattere
   let n;
   if (st.tipo === 'M') n = 6 + Math.floor(rnd() * 7);   // da 6 a 12 pianeti per sistema (24 dic, Riccardo)
   else if (st.tipo === 'K' || st.tipo === 'G' || st.tipo === 'F') n = 6 + Math.floor(rnd() * 7);
@@ -1542,15 +1612,15 @@ function pianetiDi(st){
   let a = Math.min(30, Math.max((0.25 + rnd() * 0.3) * Math.sqrt(st.lum), 6 * st.raggio / UA, 0.02));   // distanza dalla stella (UA)
   const usate = [st.raggio / R];   // grandezze già prese nel sistema (la stella compresa)
   for (let k = 0; k < n && (a < 150 || k < 6); k++){
-    const temp = 278 * Math.pow(st.lum, 0.25) / Math.sqrt(a);   // temperatura (kelvin) circa
-    const h = rnd() * 360;
+    const temp = 278 * Math.pow(st.lum, 0.25) / Math.sqrt(a) * (car ? car.caldo : 1);   // temperatura (kelvin) circa
+    const h = car ? car.tinta + (rnd() - 0.5) * 90 : rnd() * 360;   // colori: nelle galassie nuove attorno al loro colore
     let c;
     if (temp > 750) c = {tipo:'lava', r: 0.3 + rnd() * 1.4, col:['#2a1a14','#ff5a1a','#802010','#ffb040'], stile:'macchie'};
-    else if (temp > 330) c = rnd() < 0.5 ? {tipo:'deserto', r: 0.3 + rnd() * 1.5, col:[colHsl(20 + rnd()*30, 55, 50), colHsl(15 + rnd()*20, 50, 35), colHsl(35, 55, 70)], stile:'macchie'}
+    else if (temp > (car && car.oceMax || 330)) c = rnd() < 0.5 ? {tipo:'deserto', r: 0.3 + rnd() * 1.5, col:[colHsl(20 + rnd()*30, 55, 50), colHsl(15 + rnd()*20, 50, 35), colHsl(35, 55, 70)], stile:'macchie'}
                                          : {tipo:'roccioso', r: 0.2 + rnd() * 1.2, col:[colHsl(h, 8, 50), colHsl(h, 8, 35), colHsl(h, 6, 65)], stile:'crateri'};
-    else if (temp > 210 && rnd() < 0.7) c = {tipo:'oceano', r: 0.6 + rnd() * 1.1, col:['#2a5fb0', '#3f8a3a', '#c8b080', '#f4f4f4'], stile:'macchie', poli: rnd() < 0.7};
+    else if (temp > (car && car.oceMin || 210) && rnd() < (car && car.oce || 0.7)) c = {tipo:'oceano', r: 0.6 + rnd() * 1.1, col:['#2a5fb0', '#3f8a3a', '#c8b080', '#f4f4f4'], stile:'macchie', poli: rnd() < 0.7};
     else if (temp > 170) c = {tipo:'roccioso', r: 0.3 + rnd() * 1.3, col:[colHsl(h, 10, 45), colHsl(h, 10, 30), colHsl(h, 8, 60)], stile:'crateri', poli: rnd() < 0.5};
-    else if (rnd() < 0.55) c = {tipo:'gassoso', r: 6 + rnd() * 8, col:[colHsl(h, 35, 65), colHsl(h + 20, 40, 45), colHsl(h - 15, 30, 80), colHsl(h + 40, 35, 55)], stile:'bande', macchia: rnd() < 0.3, anelli: rnd() < 0.35};
+    else if (rnd() < (car && car.gas != null ? car.gas : 0.55)) c = {tipo:'gassoso', r: 6 + rnd() * 8, col:[colHsl(h, 35, 65), colHsl(h + 20, 40, 45), colHsl(h - 15, 30, 80), colHsl(h + 40, 35, 55)], stile:'bande', macchia: rnd() < 0.3, anelli: rnd() < 0.35};
     else if (rnd() < 0.6) c = {tipo:'ghiacciato', r: 3.3 + rnd() * 1.8, col:[colHsl(180 + rnd()*50, 45, 65), colHsl(190 + rnd()*40, 40, 55), colHsl(185, 45, 78)], stile:'liscio', anelli: rnd() < 0.2};
     else c = {tipo:'ghiaccio', r: 0.2 + rnd() * 0.9, col:['#dfe8f0', '#b0c4d8', '#ffffff'], stile:'crateri'};
     c.r = grandezzaDiversa(c.r, usate, Infinity);
@@ -1560,6 +1630,7 @@ function pianetiDi(st){
     c.massaT = c.r > 3 ? Math.pow(c.r, 2.4) : Math.pow(c.r, 3.4);
     c.raggio = c.r * R; c.gravita = gravitaDi(c); c.atterrabile = c.tipo !== 'gassoso' && c.tipo !== 'ghiacciato';
     c.atmosfera = atmosferaDi(c, rnd);
+    if (nuova) ritoccaPianeta(nuova, c);
     lista.push(c); st.nPianeti++;
     const nl = c.r > 3 ? 1 + Math.floor(rnd() * 7) : c.r > 0.5 ? Math.floor(rnd() * 3) : rnd() < 0.3 ? 1 : 0;
     let al = c.r > 3 ? 4 + rnd() * 4 : 25 + rnd() * 40;
@@ -4651,7 +4722,8 @@ let mappaGalAperta = false;
       sig[py * N + px] = s * kTilt;
       const b = luce(s * kTilt) * (0.9 + 0.2 * rnd()) * (1 - liscio(Math.hypot(u, v), 0.7 * rb, rb)), k = (py * N + px) * 4;
       const t = gx.disco ? limita(Math.hypot(u, v) / (0.35 * gx.R), 0, 1) : 0;
-      dd[k] = 255 * b * (1 - 0.15 * t); dd[k+1] = 255 * b * (0.86 + 0.06 * t); dd[k+2] = 255 * b * (0.64 + 0.36 * t); dd[k+3] = 255;
+      const tn = gx.tinta || [1, 1, 1];
+      dd[k] = 255 * b * (1 - 0.15 * t) * tn[0]; dd[k+1] = 255 * b * (0.86 + 0.06 * t) * tn[1]; dd[k+2] = 255 * b * (0.64 + 0.36 * t) * tn[2]; dd[k+3] = 255;
     }
     cc.putImageData(id, 0, 0);
     c.sig = sig;
