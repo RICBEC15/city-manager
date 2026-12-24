@@ -6783,9 +6783,9 @@ const teletrasporto = (function(){
 })();
 // ==== NAVI INIZIO ====
 // =====================================================================
-// ---------- Navi spaziali (24 dic): 100 navi, tutte guidabili e con un interno ----------
+// ---------- Navi spaziali (24 dic): 110 navi, tutte guidabili e con un interno ----------
 // =====================================================================
-// Tasto N: l'hangar con le 100 navi (scegli, guardala girare, chiamala vicino a te o sali subito ai comandi).
+// Tasto N: l'hangar con le 110 navi (scegli, guardala girare, chiamala vicino a te o sali subito ai comandi).
 // Tasto B: sali a bordo / siediti ai comandi / alzati / ascensore / esci (in basso c'è sempre scritto cosa fa).
 // V (prima persona): ai comandi = vista dalla cabina di pilotaggio; a piedi dentro = con gli occhi del personaggio.
 // Le navi sono generate dal codice (nessun file): 10 famiglie × 10 navi, ognuna con forma, misure e colori suoi,
@@ -7169,7 +7169,8 @@ const navi = (function(){
     lusso:       {nome: 'bianco e oro',      scafo: '#f3f1ec', scafo2: '#c3a25a', accento: '#1c1c1e', motore: 0xd0b0ff, luci: 0xfff0dc},
     scientifico: {nome: 'bianco e oro foglia', scafo: '#e3e3df', scafo2: '#9aa1a8', accento: '#c43a24', motore: 0x9fd0ff, luci: 0xf0f8ff},
     antracite:   {nome: 'antracite e arancio', scafo: '#43474d', scafo2: '#2d3035', accento: '#ff8a1e', motore: 0xffd080, luci: 0xfff0d8},
-    verde:       {nome: 'verde oliva',       scafo: '#5d6b4e', scafo2: '#3f4936', accento: '#d9d2b0', motore: 0xb8ff9a, luci: 0xfff4d0}
+    verde:       {nome: 'verde oliva',       scafo: '#5d6b4e', scafo2: '#3f4936', accento: '#d9d2b0', motore: 0xb8ff9a, luci: 0xfff4d0},
+    ospedale:    {nome: 'bianco e rosso',    scafo: '#eef0f2', scafo2: '#c4cad0', accento: '#d02a22', motore: 0xa8dcff, luci: 0xfff6e8}
   };
   function colRgb(hex){ const c = new THREE.Color(hex); return [c.r, c.g, c.b]; }
   function materialiNave(st){
@@ -7209,7 +7210,10 @@ const navi = (function(){
     suite: 'Suite', bar: 'Bar', palestra: 'Palestra', riunioni: 'Sala riunioni', capitano: 'Cabina del capitano',
     passeggeri: 'Cabina passeggeri', serra: 'Serra', raffineria: 'Raffineria', comunicazioni: 'Comunicazioni',
     osservatorio: 'Osservatorio', officina: 'Officina', magazzino: 'Magazzino', treno: 'Stazione del treno interno',
-    controllo: 'Sala di controllo', dormitorio: 'Dormitorio', cucina: 'Cucina'
+    controllo: 'Sala di controllo', dormitorio: 'Dormitorio', cucina: 'Cucina',
+    negozio: 'Negozio', negozio2: 'Grande magazzino', aula: 'Aula', aulamagna: 'Aula magna', teatro: 'Teatro', piazza: 'Piazza coperta',
+    reparto: 'Reparto', biblioteca: 'Biblioteca', ristorante: 'Ristorante', lavanderia: 'Lavanderia', officina2: 'Grande officina',
+    magazzino2: 'Magazzino centrale', controllo2: 'Sala operativa', riunioni2: 'Sala del consiglio'
   };
   function nuovoInterno(){ return {stanze: [], trasporti: [], ostacoli: [], sedile: null, ingresso: null, uscita: null, cabinaSola: false}; }
   function stanza(I, x0, x1, y0, y1, z0, z1, tipo, extra){
@@ -7357,7 +7361,7 @@ const navi = (function(){
         for (const o of stanze){
           if (o === s) continue;
           // di là dalla faccia c'è un'altra scatola?
-          const oltre = segno > 0 ? (o[asse + '0'] <= piano + E && o[asse + '1'] > piano + E) : (o[asse + '1'] >= piano - E && o[asse + '0'] < piano - E);
+          const oltre = o[asse + '0'] < piano - E && o[asse + '1'] > piano + E;   // solo se l'altra scatola passa da parte a parte (porte, corridoi incastrati)
           // oppure una faccia uguale sullo stesso piano già disegnata (pavimenti delle porte dentro le stanze)
           const doppia = o.id < s.id && (segno > 0 ? Math.abs(o[asse + '1'] - piano) < E && o[asse + '0'] < piano - E : Math.abs(o[asse + '0'] - piano) < E && o[asse + '1'] > piano + E);
           if (oltre || doppia) buchi.push([o[A + '0'], o[A + '1'], o[Bx + '0'], o[Bx + '1']]);
@@ -7520,7 +7524,7 @@ const navi = (function(){
         P.box('moquette', cx, y + 0.005, cz, W - 0.4, 0.01, Lz - 0.4);
         break;
       }
-      case 'mensa': case 'cucina': case 'bar': {
+      case 'mensa': case 'cucina': case 'bar': case 'ristorante': {
         // tavoli lunghi con le panche, il bancone del cibo
         const vert = Lz >= W;
         if (s.tipo !== 'bar') for (let i = 0; i < (vert ? Math.floor((W - 1.6) / 2.4) : Math.floor((Lz - 1.6) / 2.4)); i++){
@@ -7556,7 +7560,7 @@ const navi = (function(){
         ost(cx - 1, cx + 1, cz - 1, cz + 1, 2);
         break;
       }
-      case 'laboratorio': case 'comunicazioni': case 'osservatorio': {
+      case 'laboratorio': case 'comunicazioni': case 'osservatorio': case 'controllo2': {
         lungoPareti(2.2, (x, z, rot) => { if (libero(x - 0.9, x + 0.9, z - 0.9, z + 0.9)) console_(x, z, rot + Math.PI, 1.6); });
         if (W > 4 && Lz > 5){   // vasche di vetro con dentro campioni luminosi
           for (const dz of [-1, 1]){ const z = cz + dz * Math.min(1.6, Lz / 5); P.cil('arredoScuro', cx, y + 0.15, z, 0.45, 0.45, 0.3, 16, -Math.PI / 2); P.cil('vetroInt', cx, y + 1.1, z, 0.4, 0.4, 1.6, 16, -Math.PI / 2, 0, 0, true); P.sfera('pianta', cx, y + 1.0, z, 0.25); P.cil('arredoScuro', cx, y + 1.95, z, 0.45, 0.45, 0.12, 16, -Math.PI / 2); ost(cx - 0.45, cx + 0.45, z - 0.45, z + 0.45, 2); }
@@ -7584,7 +7588,7 @@ const navi = (function(){
         omino_(s.x0 + 1.3, cz + rr * 1.8, Math.PI / 2, false, 'giallo');
         break;
       }
-      case 'stiva': case 'magazzino': case 'officina': {
+      case 'stiva': case 'magazzino': case 'officina': case 'officina2': case 'magazzino2': {
         // casse impilate in file, strisce gialle sul pavimento
         const pal = [[0.85, 0.42, 0.18], [0.25, 0.45, 0.7], [0.75, 0.72, 0.68], [0.3, 0.55, 0.3], [0.65, 0.2, 0.18]];
         const lato = Math.min(2.4, Math.max(1.0, Math.min(W, Lz) / 6));
@@ -7669,7 +7673,7 @@ const navi = (function(){
         P.box('tessuto', cx, y + 0.01, cz, Math.min(3, W - 2), 0.02, Math.min(4, Lz - 2));
         break;
       }
-      case 'riunioni': {
+      case 'riunioni': case 'riunioni2': {
         const lt = Math.min(Lz - 2.4, 6), wt = Math.min(W - 2.4, 1.6);
         if (lt > 1 && wt > 0.6){
           P.box('legno', cx, y + 0.74, cz, wt, 0.06, lt); P.box('arredoScuro', cx, y + 0.37, cz, wt * 0.4, 0.72, lt * 0.8); ost(cx - wt / 2, cx + wt / 2, cz - lt / 2, cz + lt / 2, 0.8);
@@ -7685,6 +7689,108 @@ const navi = (function(){
         for (let z = s.z0 + 3; z < s.z1 - 2; z += 8) for (let x = s.x0 + 3; x < s.x1 - 2; x += 8) P.box('luceInt', x, s.y1 - 0.1, z, 2.5, 0.08, 2.5);
         // casse e un muletto vicino alla parete
         for (let k = 0; k < 6; k++){ const x = s.x0 + 1.2 + k * 1.6, z = s.z0 + 1.2; if (x > s.x1 - 1 || !libero(x - 0.7, x + 0.7, z - 0.7, z + 0.7)) continue; P.geo('cassa', new THREE.BoxGeometry(1.4, 1.2, 1.4), matrice(x, y + 0.6, z), [0.3 + 0.5 * r(), 0.3 + 0.3 * r(), 0.3]); ost(x - 0.7, x + 0.7, z - 0.7, z + 0.7, 1.2); }
+        break;
+      }
+      // ---- stanze delle navi giganti ---- (pochi omini per stanza: sono i pezzi più pesanti)
+      case 'negozio': case 'negozio2': {
+        // scaffali pieni di merce lungo le pareti, il banco della cassa, il commesso
+        lungoPareti(1.3, (x, z, rot) => {
+          if (!libero(x - 0.65, x + 0.65, z - 0.65, z + 0.65)) return;
+          const pz = new Pezzi(); pz.box('arredoScuro', 0, 1.0, -0.05, 1.2, 2.0, 0.4);
+          for (let k = 0; k < 4; k++) pz.box(unoDi(r, ['rosso', 'giallo', 'tessuto', 'pianta', 'cuoio', 'letto']), 0, 0.3 + k * 0.48, 0.05, 1.0, 0.26, 0.3);
+          unisci(P, pz, matrice(x, y, z, 0, rot, 0));
+          const vert = Lz >= W; ost(vert ? x - 0.3 : x - 0.65, vert ? x + 0.3 : x + 0.65, vert ? z - 0.65 : z - 0.3, vert ? z + 0.65 : z + 0.3, 2);
+        });
+        if (W > 3.2 && Lz > 3.2){
+          const bw = Math.min(2.4, W - 2.6);
+          if (s.tipo === 'negozio2') for (let z = s.z0 + 2.5; z < s.z1 - 2; z += 2.4) if (libero(cx - bw / 2, cx + bw / 2, z - 0.4, z + 0.4)) { P.box('arredoScuro', cx, y + 0.7, z, bw, 1.4, 0.6); for (let k = 0; k < 3; k++) P.box(unoDi(r, ['rosso', 'giallo', 'tessuto', 'pianta']), cx, y + 0.3 + k * 0.45, z, bw * 0.9, 0.25, 0.65); ost(cx - bw / 2, cx + bw / 2, z - 0.3, z + 0.3, 1.5); }
+          else if (libero(cx - bw / 2, cx + bw / 2, cz - 0.4, cz + 0.4)) { P.box('legno', cx, y + 0.5, cz, bw, 1.0, 0.6); P.box('schermo', cx + bw * 0.3, y + 1.15, cz, 0.35, 0.25, 0.03); ost(cx - bw / 2, cx + bw / 2, cz - 0.3, cz + 0.3, 1.1); omino_(cx, cz + 0.75, Math.PI, false, unoDi(r, ['rosso', 'giallo', 'tessuto'])); }
+        }
+        break;
+      }
+      case 'aula': {
+        let om = 0;
+        // banchi in fila verso lo schermo grande (parete verso la prua)
+        P.box('schermo', cx, y + 1.6, s.z1 - 0.05, Math.min(W - 1, 3.4), 1.3, 0.03);
+        if (libero(cx - 0.6, cx + 0.6, s.z1 - 1.6, s.z1 - 1)) { tavolo(cx, s.z1 - 1.3, 1.2, 0.6, 'legno'); omino_(cx + 0.9, s.z1 - 1.0, Math.PI, false, 'cuoio'); }
+        // file di banchi lunghi (un pezzo per mezza fila: leggero), con le panche
+        for (let z = s.z0 + 1.2; z < s.z1 - 2.6; z += 1.5) for (const lato of [-1, 1]){
+          const xa = lato < 0 ? s.x0 + 0.5 : cx + 0.6, xb = lato < 0 ? cx - 0.6 : s.x1 - 0.5, w = xb - xa, xm = (xa + xb) / 2;
+          if (w < 1 || !libero(xa, xb, z - 0.4, z + 0.65)) continue;
+          P.box('arredo', xm, y + 0.72, z + 0.38, w, 0.04, 0.45); P.box('arredoScuro', xm, y + 0.36, z + 0.55, w, 0.7, 0.04);
+          P.box('tessuto', xm, y + 0.45, z - 0.1, w, 0.08, 0.4); P.box('tessuto', xm, y + 0.75, z - 0.3, w, 0.5, 0.06);
+          ost(xa, xb, z - 0.3, z + 0.62, 0.8);
+          if (r() < 0.3 && om++ < 1) omino_(xa + 0.5 + r() * (w - 1), z - 0.05, 0, true, unoDi(r, ['tessuto', 'rosso', 'giallo', 'letto']));
+        }
+        break;
+      }
+      case 'teatro': case 'aulamagna': {
+        let om = 0;
+        // il palco verso la prua, le file di poltrone, le luci colorate
+        const pd = Math.min(5, Lz * 0.28);
+        P.box('legno', cx, y + 0.3, s.z1 - pd / 2, W - 0.4, 0.6, pd); ost(s.x0 + 0.2, s.x1 - 0.2, s.z1 - pd, s.z1, 0.6);
+        P.box(s.tipo === 'teatro' ? 'rosso' : 'schermo', cx, y + 2.0, s.z1 - 0.06, W * 0.8, H - 0.8, 0.05);
+        for (let x = s.x0 + 1; x < s.x1 - 0.5; x += 2.2) P.box(unoDi(r, ['luceInt', 'giallo', 'rosso']), x, s.y1 - 0.1, s.z1 - pd - 0.5, 0.3, 0.15, 0.3);
+        // file di poltrone rosse (un pezzo per mezza fila), corridoio in mezzo
+        for (let z = s.z0 + 1.2; z < s.z1 - pd - 1.2; z += 1.1) for (const lato of [-1, 1]){
+          const xa = lato < 0 ? s.x0 + 0.8 : cx + 0.7, xb = lato < 0 ? cx - 0.7 : s.x1 - 0.8, w = xb - xa, xm = (xa + xb) / 2;
+          if (w < 1 || !libero(xa, xb, z - 0.35, z + 0.35)) continue;
+          P.box('rosso', xm, y + 0.45, z, w, 0.12, 0.5); P.box('rosso', xm, y + 0.8, z - 0.24, w, 0.6, 0.08); P.box('arredoScuro', xm, y + 0.2, z, w, 0.4, 0.3);
+          for (let x = xa + 0.6; x < xb - 0.3; x += 0.6) P.box('arredoScuro', x, y + 0.58, z, 0.05, 0.12, 0.5);   // braccioli
+          ost(xa, xb, z - 0.32, z + 0.32, 1.1);
+          if (r() < 0.15 && om++ < 3) omino_(xa + 0.3 + Math.floor(r() * (w / 0.6)) * 0.6, z, 0, true, unoDi(r, ['tessuto', 'letto', 'giallo', 'cuoio']));
+        }
+        if (s.tipo === 'aulamagna' || r() < 0.7) omino_(cx, s.z1 - pd / 2, Math.PI, false, 'cuoio');
+        break;
+      }
+      case 'piazza': {
+        // una piazza coperta: fontana in mezzo, alberi nelle aiuole, panchine, gente che passeggia
+        const fr = Math.min(2.2, Math.min(W, Lz) * 0.15);
+        P.cil('arredo', cx, y + 0.3, cz, fr, fr, 0.6, 20, -Math.PI / 2); P.cil('acqua', cx, y + 0.61, cz, fr - 0.15, fr - 0.15, 0.04, 20, -Math.PI / 2); P.cil('arredo', cx, y + 1.0, cz, 0.18, 0.25, 1.2, 8, -Math.PI / 2); P.cil('acqua', cx, y + 1.65, cz, 0.5, 0.2, 0.2, 10, -Math.PI / 2);
+        ost(cx - fr, cx + fr, cz - fr, cz + fr, 0.6);
+        for (const [fx, fz] of [[0.22, 0.2], [0.78, 0.2], [0.22, 0.8], [0.78, 0.8], [0.5, 0.12], [0.5, 0.88]]){
+          const x = s.x0 + W * fx, z = s.z0 + Lz * fz;
+          if (!libero(x - 0.9, x + 0.9, z - 0.9, z + 0.9)) continue;
+          P.box('arredoScuro', x, y + 0.2, z, 1.6, 0.4, 1.6); P.box('terra', x, y + 0.41, z, 1.5, 0.02, 1.5);
+          P.cil('legno', x, y + 1.3, z, 0.1, 0.14, 1.8, 6, -Math.PI / 2); P.sfera('pianta', x, y + 2.4, z, 0.9, 1, 0.8, 1, 10);
+          ost(x - 0.8, x + 0.8, z - 0.8, z + 0.8, 1);
+          const pz = new Pezzi(); pz.box('legno', 0, 0.42, 0, 1.6, 0.08, 0.45); pz.box('legno', 0, 0.7, -0.2, 1.6, 0.4, 0.06); pz.box('arredoScuro', 0, 0.2, 0, 1.4, 0.4, 0.3);
+          if (libero(x - 0.8, x + 0.8, z + 1.0, z + 1.5)) { unisci(P, pz, matrice(x, y, z + 1.25, 0, Math.PI, 0)); ost(x - 0.8, x + 0.8, z + 1.0, z + 1.5, 0.8); }
+        }
+        for (let k = 0; k < 3; k++){ const x = s.x0 + 1 + r() * (W - 2), z = s.z0 + 1 + r() * (Lz - 2); if (libero(x - 0.4, x + 0.4, z - 0.4, z + 0.4)) omino_(x, z, r() * 6.28, false, unoDi(r, ['tessuto', 'rosso', 'giallo', 'letto', 'cuoio'])); }
+        for (let z = s.z0 + 2; z < s.z1 - 1; z += 4) for (let x = s.x0 + 2; x < s.x1 - 1; x += 5) P.box('luceInt', x, s.y1 - 0.05, z, 1.2, 0.04, 1.2);
+        break;
+      }
+      case 'reparto': {
+        let om = 0;
+        // letti d'ospedale lungo le pareti, con il monitor e la tenda
+        lungoPareti(2.1, (x, z, rot) => {
+          const vert = Lz >= W, bx = vert ? x + (rot > 0 ? 0.6 : -0.6) : x, bz = vert ? z : z + (rot === 0 ? 0.6 : -0.6);
+          if (!libero(bx - 0.6, bx + 0.6, bz - 0.6, bz + 0.6)) return;
+          const pz = new Pezzi(); pz.box('arredoScuro', 0, 0.3, 0.6, 0.95, 0.12, 2.0); pz.box('letto', 0, 0.45, 0.65, 0.9, 0.18, 1.9); pz.box('letto', 0, 0.6, -0.2, 0.7, 0.12, 0.35);
+          pz.box('metalloInt', 0, 0.55, -0.4, 0.95, 1.1, 0.06); pz.box('schermo', 0.6, 1.4, -0.3, 0.35, 0.28, 0.05); pz.box('arredoScuro', 0.6, 0.7, -0.3, 0.05, 1.4, 0.05);
+          unisci(P, pz, matrice(x, y, z, 0, rot, 0));
+          ost(bx - (vert ? 1.0 : 0.5), bx + (vert ? 1.0 : 0.5), bz - (vert ? 0.5 : 1.0), bz + (vert ? 0.5 : 1.0), 0.8);
+          if (r() < 0.3 && om++ < 2) omino_(bx + (vert ? 0 : 0.8), bz + (vert ? 0.8 : 0), 0, false, 'letto');
+        });
+        break;
+      }
+      case 'biblioteca': {
+        let om = 0;
+        // file di scaffali di libri e qualche tavolo per leggere
+        const vert = Lz >= W;
+        for (let o = 1.2; o < (vert ? Lz : W) - 1.5; o += 2.4){
+          const x = vert ? cx : s.x0 + o, z = vert ? s.z0 + o : cz, lw = (vert ? W : Lz) * 0.55;
+          if (!libero(vert ? x - lw / 2 : x - 0.3, vert ? x + lw / 2 : x + 0.3, vert ? z - 0.3 : z - lw / 2, vert ? z + 0.3 : z + lw / 2)) continue;
+          P.box('legno', x, y + 1.0, z, vert ? lw : 0.45, 2.0, vert ? 0.45 : lw);
+          for (let k = 0; k < 5; k++) P.box(unoDi(r, ['rosso', 'tessuto', 'cuoio', 'giallo', 'pianta']), x, y + 0.25 + k * 0.38, z, vert ? lw * 0.95 : 0.5, 0.24, vert ? 0.5 : lw * 0.95);
+          ost(vert ? x - lw / 2 : x - 0.25, vert ? x + lw / 2 : x + 0.25, vert ? z - 0.25 : z - lw / 2, vert ? z + 0.25 : z + lw / 2, 2);
+        }
+        if (W > 4 && Lz > 4) for (const f of [-1, 1]){ const x = vert ? cx + f * W * 0.36 : cx, z = vert ? cz : cz + f * Lz * 0.36; if (libero(x - 0.5, x + 0.5, z - 0.5, z + 0.5)) { tavolo(x, z, 0.9, 0.9, 'legno'); if (r() < 0.5 && om++ < 1) omino_(x, z + 0.75, Math.PI, true, 'cuoio'); } }
+        break;
+      }
+      case 'lavanderia': {
+        lungoPareti(1.0, (x, z, rot) => { if (!libero(x - 0.45, x + 0.45, z - 0.45, z + 0.45)) return; const pz = new Pezzi(); pz.box('letto', 0, 0.45, 0, 0.8, 0.9, 0.7); pz.cil('arredoScuro', 0, 0.5, 0.36, 0.26, 0.26, 0.03, 8); pz.cil('vetroInt', 0, 0.5, 0.37, 0.2, 0.2, 0.02, 8); unisci(P, pz, matrice(x, y, z, 0, rot, 0)); ost(x - 0.4, x + 0.4, z - 0.4, z + 0.4, 0.9); });
         break;
       }
       default: break;
@@ -7757,6 +7863,13 @@ const navi = (function(){
       const s = f.s, slot = f.asse === 'y' ? (f.segno < 0 ? (s.tipo === 'hangar' || s.tipo === 'stiva' || s.tipo === 'macchine' ? 'pareteScura' : s.tipo === 'suite' || s.tipo === 'salotto' ? 'moquette' : 'pavimento') : 'soffitto')
                        : (s.tipo === 'hangar' || s.tipo === 'macchine' || s.tipo === 'raffineria' || s.tipo === 'stiva' ? 'pareteScura' : 'parete');
       for (const rr of f.rett) quad(P, slot, f.asse, f.piano, f.segno, rr);
+    }
+    for (const s of I.stanze) for (const f of s.finestre) if (f.oblo){   // oblò verso lo spazio: vetro e cornice
+      const piano = f.segno < 0 ? s[f.asse + '0'] : s[f.asse + '1'];
+      quad(P, 'vetroInt', f.asse, piano - f.segno * 0.02, f.segno, f.r);
+      const zc = (f.r[0] + f.r[1]) / 2, xp = piano - f.segno * 0.04;
+      for (const yy of [f.r[2], f.r[3]]) P.box('metalloInt', xp, yy, zc, 0.08, 0.1, f.r[1] - f.r[0] + 0.1);
+      for (const zz of [f.r[0], f.r[1]]) P.box('metalloInt', xp, (f.r[2] + f.r[3]) / 2, zz, 0.08, f.r[3] - f.r[2], 0.1);
     }
     cornici(P, I);
     for (const s of I.stanze.slice()) if (s.tipo !== 'porta') arreda(P, I, s, r, def);
@@ -8309,7 +8422,9 @@ const navi = (function(){
     const pc = st.find(s => s.tipo === 'ponte');
     if (pc) pc.finestre.push({asse: 'z', segno: 1, r: [pc.x0 + 0.3, pc.x1 - 0.3, pc.y0 + 1.0, pc.y1 - 0.15]});
     const zc0 = z(0.13) - 0.5, zc1 = Math.min(...st.filter(s => Math.abs(s.y0 - yS) < 0.01).map(s => s.z0));
-    stanza(out.I, -1.0, 1.0, yS, yS + 2.6, zc0, zc1, 'corridoio', {area: 'Spina'});
+    const hxS = Math.min(6.5, Math.sqrt(Math.max(0, rs * rs - Math.pow(yS + H_STANZA, 2))) - 0.4);
+    if (L > 200 && hxS >= 4.2) pianifica(out.I, {hx: hxS, y0: yS, ponti: 1, z0: zc0, z1: zc1}, {stanze: ['stiva', 'magazzino', 'officina', 'stiva', 'alloggi', 'stiva', 'magazzino'], area: 'Spina'}, r);
+    else stanza(out.I, -1.0, 1.0, yS, yS + 2.6, zc0, zc1, 'corridoio', {area: 'Spina'});
     porta(out.I, 'z', zc1, 0, yS, 1.6); porta(out.I, 'z', zc0, 0, yS, 1.6);
     const hall = stanza(out.I, -wb / 2 + 1, wb / 2 - 1, yS, Math.min(hb / 2 - 0.8, yS + 7), z(0.005) + 1, zc0, 'macchine', {area: 'Sala macchine'});
     if (zc1 - zc0 > 50){   // spina lunga: il treno interno ai due capi
@@ -8628,7 +8743,404 @@ const navi = (function(){
   }
 
   // =====================================================================
-  // ---------- Catalogo: 10 famiglie × 10 navi ----------
+  // ---------- 11) Navi giganti (oltre 200 m): 10 navi con quartieri interi di stanze e corridoi ----------
+  // =====================================================================
+  // quartiere: un ponte "a città" per le navi larghe. Su ogni ponte due corridoi lunghi (uno per lato), uniti da
+  // corridoi trasversali ogni ~34 m (anche ai due capi); tra i corridoi le stanze interne (schiena contro schiena),
+  // fuori le stanze esterne con gli oblò verso lo spazio. In mezzo una sala grande (piazza, teatro, piscina...).
+  // Ogni ponte ha il suo ascensore. Se la zona è stretta si usa il pianificatore normale (un corridoio solo).
+  // zona: come pianifica; opz: {area, stanze: [tipi in ordine], grandi: [sale grandi, una per ponte], riempi: [tipi a caso],
+  //       portello, xScafo, passo}
+  function quartiere(I, zona, opz, r){
+    const hx = Math.min(zona.hx, 34), ponti = Math.max(1, zona.ponti || 1), z0 = zona.z0, z1 = zona.z1, area = opz.area || '';
+    if (hx < 12 || z1 - z0 < 30) return pianifica(I, Object.assign({}, zona, {hx: Math.min(hx, 18)}), Object.assign({ascensore: true}, opz), r);
+    const C = 1.2, xc = Math.min(hx - C - 4, Math.max(C + 4.5, hx * 0.42)), prof = Math.min(9, hx - xc - C), dIn = Math.min(8.5, xc - C);
+    const passo = opz.passo || 34, nT = Math.max(1, Math.round((z1 - z0 - 2 * C) / passo));
+    const zt = []; for (let i = 0; i <= nT; i++) zt.push(z0 + C + (z1 - z0 - 2 * C) * i / nT);
+    const coda = (opz.stanze || []).slice(), grandi = (opz.grandi || []).slice();
+    const riempi = opz.riempi || ['alloggi', 'alloggi', 'magazzino', 'officina', 'comunicazioni', 'dormitorio'];
+    const iMid = Math.floor((nT - 1) / 2), fatte = [];
+    const lunghezza = t => t === 'portello' ? 4.5 : t === 'ascensore' ? 3 : ['mensa', 'laboratorio', 'infermeria', 'palestra', 'riunioni', 'ristorante', 'aula', 'biblioteca', 'reparto', 'negozio2'].includes(t) ? 10 : t === 'alloggi' || t === 'suite' || t === 'negozio' ? 6.5 : 7.5;
+    // riempie una colonna di stanze da a a b (z), larga da xa a xb, con le porte sul piano x = xp
+    const colonna = (xa, xb, a, b, y, lato, xp, primo, esterna) => {
+      let z = a;
+      const lista = primo ? [primo] : [];
+      while (b - z >= 4){
+        const t = lista.length ? lista.shift() : coda.length ? coda.shift() : unoDi(r, riempi);
+        let l = Math.min(lunghezza(t), b - z);
+        if (b - z - l < 4) l = b - z;   // l'avanzo va nell'ultima stanza
+        if (t === 'ascensore') l = Math.min(l, 3);
+        if (t === 'portello') l = Math.min(l, 4.5);
+        const xx0 = t === 'ascensore' ? xp : xa, xx1 = t === 'ascensore' ? xp - lato * 2.6 : xb;   // l'ascensore è una cabina piccola
+        const s = stanza(I, xx0, xx1, y, y + H_STANZA, z, z + l, t, {area, lato: esterna ? lato : -lato});
+        porta(I, 'x', xp, z + l / 2, y, 1.4);
+        if (esterna && opz.obli !== false && t !== 'portello' && l > 3.5) s.finestre.push({asse: 'x', segno: lato, r: [z + 1, z + l - 1, y + 1.0, y + 2.3], oblo: true});
+        if (t === 'ascensore'){
+          const zc = z + l / 2, xf = lato > 0 ? s.x0 : s.x1;   // parete in fondo
+          trasporto(I, xf + (lato > 0 ? 0.35 : -0.35), y, zc, (area ? area + ' · ' : '') + 'ponte ' + (Math.round((y - zona.y0) / ALTEZZA_PONTE) + 1), (s.x0 + s.x1) / 2, zc, lato > 0 ? Math.PI / 2 : -Math.PI / 2);
+          s.fondo = xf;
+        }
+        if (t === 'portello'){
+          const zc = z + l / 2, xs = opz.xScafo ? opz.xScafo(zc, y + 1) : Math.abs(xb) + 1;
+          I.uscita = {x: lato * (xs + 2.5), y, z: zc, lato};
+          I.portello = {x: (xa + xb) / 2, y, z: zc};
+          I.ingresso = I.ingresso || {x: (xa + xb) / 2, y, z: zc, yaw: lato > 0 ? -Math.PI / 2 : Math.PI / 2};
+        }
+        fatte.push(s); z += l;
+      }
+    };
+    for (let k = 0; k < ponti; k++){
+      const y = zona.y0 + k * ALTEZZA_PONTE;
+      for (const lato of [-1, 1]) fatte.push(stanza(I, lato * (xc - C), lato * (xc + C), y, y + H_CORRIDOIO, z0, z1, 'corridoio', {area}));
+      for (let i = 0; i <= nT; i++) fatte.push(stanza(I, -xc, xc, y, y + H_CORRIDOIO, zt[i] - C, zt[i] + C, 'corridoio', {area}));   // entra a metà nei corridoi lunghi: si passa
+      const grande = grandi.length && nT >= 2 && zt[iMid + 1] - zt[iMid] - 2 * C >= 12;
+      const iAsc = grande ? (iMid + 1 < nT ? iMid + 1 : iMid - 1) : iMid;
+      for (let i = 0; i < nT; i++){
+        const a = zt[i] + C, b = zt[i + 1] - C;
+        if (b - a < 4) continue;
+        if (i === iMid && grande){   // la sala grande, larga quanto lo spazio tra i due corridoi
+          const t = grandi.shift();
+          fatte.push(stanza(I, -(xc - C), xc - C, y, y + H_STANZA, a, b, t, {area}));
+          for (const lato of [-1, 1]) for (const f of [0.25, 0.75]) porta(I, 'x', lato * (xc - C), a + (b - a) * f, y, 1.6);
+        } else for (const lato of [-1, 1]) colonna(lato * (xc - C - dIn), lato * (xc - C), a, b, y, lato, lato * (xc - C), lato < 0 && i === iAsc ? 'ascensore' : null, false);
+        for (const lato of [-1, 1]) colonna(lato * (xc + C), lato * (xc + C + prof), a, b, y, lato, lato * (xc + C), k === 0 && lato > 0 && i === 0 && opz.portello ? 'portello' : null, true);
+      }
+    }
+    return fatte;
+  }
+  // collega a piedi due zone vicine (sale, hangar, quartieri) con un corridoio nel mezzo della nave, sul ponte più basso
+  function collega(I, za, zb, y, area){
+    if (zb - za > 0.05) stanza(I, -1.3, 1.3, y, y + H_CORRIDOIO, za, zb, 'corridoio', {area: area || 'Corridoio principale'});
+    porta(I, 'z', za, 0, y, 1.8); if (zb - za > 0.05) porta(I, 'z', zb, 0, y, 1.8);
+  }
+  // tutte le zone di una nave gigante, una dietro l'altra (dalla poppa alla prua), collegate a piedi e col treno interno.
+  // piano: [{t0, t1, tipo: 'macchine' | 'hangar' | 'serra' | 'raffineria' | 'stiva' | 'quartiere', area, stanze, grandi, riempi, ponti, lato}]
+  function zoneGiganti(P, out, sez, L, piano, r, y0){
+    const I = out.I, z = t => zT(L, t);
+    let prima = null, portello = false;
+    for (const p of piano){
+      const ponti = p.tipo === 'quartiere' ? (p.ponti || 3) : 1;
+      const zn = zonaInterna(sez, z(p.t0), z(p.t1), {maxPonti: ponti, y0, hxMax: p.tipo === 'quartiere' ? 34 : 30});
+      if (p.tipo === 'quartiere' && zn.z1 - zn.z0 > (p.max || 104)){ const c = (zn.z0 + zn.z1) / 2, m = (p.max || 104) / 2; zn.z0 = c - m; zn.z1 = c + m; }   // non troppe stanze: il PC deve restare leggero
+      else if (p.tipo !== 'quartiere' && zn.z1 - zn.z0 > 120){ zn.z1 = zn.z0 + 120; }
+      if (!zn.ponti || zn.hx < 5){ continue; }
+      let s0 = zn.z0, s1 = zn.z1;
+      if (p.tipo === 'quartiere'){
+        quartiere(I, zn, {area: p.area, stanze: p.stanze, grandi: p.grandi, riempi: p.riempi, portello: !portello, xScafo: (zz, yy) => xScafo(sez, zz, yy), passo: p.passo}, r);
+        portello = true;
+      } else if (p.tipo === 'hangar'){
+        const s = hangar(P, out, I, sez, zn, p.lato || 1, p.area);
+        if (!s) continue;
+      } else {
+        const h = Math.min(p.tipo === 'macchine' || p.tipo === 'raffineria' ? 11 : 9, zn.hMax - 0.3);
+        if (p.tipo === 'serra') s1 = Math.min(s1, s0 + 60);   // le piante sono tante: serra non troppo grande
+        sala(I, Math.min(zn.hx, p.tipo === 'serra' ? 16 : 22), y0, Math.max(H_STANZA, h), s0, s1, p.tipo, p.area);
+      }
+      if (prima !== null) collega(I, prima, s0, y0);
+      prima = s1;
+    }
+    portelloEsterno(P, out, sez, I);
+  }
+
+  function gigante(P, C, d, r, K, out){
+    const L = d.L, k = d.k, z = t => zT(L, t);
+    const profilo = (W, H, righe) => sezioni(L, righe.map(([t, a, bt, bb, y, nn]) => [t, a * W / 2, bt * H / 2, bb * H / 2, y * H / 2, nn]));
+    const motori = (n, rm, y, zz, passo, file) => { for (let i = 0; i < n; i++) for (let f = 0; f < (file || 1); f++){ const x = (i - (n - 1) / 2) * rm * (passo || 2.4), yy = y + (file > 1 ? (f - (file - 1) / 2) * rm * 2.3 : 0); K.ugello(x, yy, zz - rm * 1.2, rm, rm * 1.2); } };
+    const fianchi = (sez, t0, t1, H, righe, seg) => { for (const l of [1, -1]) for (const f of righe) K.filaFinestre(sez, z(t0), z(t1), f * H, l, Math.max(0.8, L * 0.0012), seg || 12); };
+    const luciPos = (W, zz) => { K.luce(W / 2 + 1, 0, zz, 0xff2020, false); K.luce(-W / 2 - 1, 0, zz, 0x20ff40, false); };
+    const Y0 = -5.2;   // pavimento del ponte più basso (gli interni stanno a metà altezza, dove lo scafo è più largo)
+    let sez, an, W, H;
+    switch (k){
+      case 0: {   // Sirio: nave ospedale, scafo bianco arrotondato con le croci rosse
+        W = 0.2 * L; H = 0.15 * L;
+        sez = profilo(W, H, [[0, 0.7, 0.6, 0.7, 0, 2.3], [0.06, 0.92, 0.85, 0.92, 0, 2.3], [0.5, 1, 1, 1, 0, 2.3], [0.84, 0.92, 0.9, 0.86, 0, 2.3], [0.95, 0.6, 0.58, 0.52, -0.02, 2.2], [1, 0.12, 0.12, 0.1, -0.04, 2]]);
+        an = P.loft('scafo', sez, {M: 30}); out.sez = sez;
+        for (const t of [0.3, 0.62]){ const yt = ySopra(sez, z(t), 0); P.box('accento', 0, yt + 0.15, z(t), W * 0.36, 0.3, W * 0.1); P.box('accento', 0, yt + 0.15, z(t), W * 0.1, 0.3, W * 0.36); }
+        for (const l of [1, -1]){ K.striscia(sez, z(0.04), z(0.95), -H * 0.06, l, H * 0.06, 'accento'); const xx = l * xScafo(sez, z(0.45), 0); P.box('accento', xx + l * 0.1, H * 0.15, z(0.45), 0.2, H * 0.22, H * 0.07); P.box('accento', xx + l * 0.1, H * 0.15, z(0.45), 0.2, H * 0.07, H * 0.22); }
+        fianchi(sez, 0.08, 0.9, H, [0.28, 0.18, 0.08, -0.16, -0.26], 14);
+        K.cupola(0, ySopra(sez, z(0.82), 0) - 0.8, z(0.82), W * 0.45, H * 0.16, L * 0.1);
+        K.torre(out.I, z(0.66), ySopra(sez, z(0.66), 0) - 0.6, Math.max(14, W * 0.32), Math.max(12, L * 0.06), Math.max(12, H * 0.32), {area: 'Ponte di comando'});
+        for (const l of [1, -1]) K.radiatore(l * (W / 2 + L * 0.05), 0, z(0.12), L * 0.1, L * 0.12, 0);
+        motori(3, H * 0.15, 0, z(0), 2.4);
+        K.dettagli(an, 120, Math.max(0.8, L * 0.005), nn => nn.y > -0.4, r);
+        K.parabola(W * 0.25, ySopra(sez, z(0.5), W * 0.25), z(0.5), Math.max(3, H * 0.1), V3(0.2, 1, 0.4));
+        luciPos(W, z(0.5)); K.luce(0, -H / 2 - 0.5, z(0.5), 0xffffff, true);
+        out.yPiede = carrello(C, K, sez, L, [[W * 0.3, z(0.12)], [-W * 0.3, z(0.12)], [W * 0.3, z(0.5)], [-W * 0.3, z(0.5)], [W * 0.25, z(0.85)], [-W * 0.25, z(0.85)]], Math.max(4, H * 0.14), Math.max(0.6, H * 0.025));
+        out.scritta = {z: z(0.78), y: H * 0.12, h: H * 0.08};
+        zoneGiganti(P, out, sez, L, [
+          {t0: 0.05, t1: 0.16, tipo: 'macchine', area: 'Sala macchine'},
+          {t0: 0.2, t1: 0.68, tipo: 'quartiere', area: 'Ospedale', grandi: ['piazza', 'reparto', 'mensa'], stanze: ['reparto', 'infermeria', 'laboratorio', 'reparto', 'infermeria', 'riunioni', 'reparto', 'laboratorio', 'infermeria', 'magazzino', 'reparto', 'alloggi', 'mensa', 'infermeria', 'reparto'], riempi: ['reparto', 'infermeria', 'alloggi', 'laboratorio', 'magazzino', 'reparto']},
+          {t0: 0.72, t1: 0.82, tipo: 'serra', area: 'Giardino di cura'}
+        ], r, Y0);
+        break;
+      }
+      case 1: {   // Vega: nave da crociera, ponti a gradini pieni di finestre, tre cupole di vetro
+        W = 0.16 * L; H = 0.12 * L;
+        sez = profilo(W, H, [[0, 0.75, 0.8, 0.6, 0, 3], [0.05, 0.95, 0.95, 0.8, 0, 3], [0.7, 1, 1, 0.85, 0, 3], [0.9, 0.7, 0.85, 0.55, 0.02, 2.6], [1, 0.1, 0.5, 0.08, 0.1, 2.2]]);
+        an = P.loft('scafo', sez, {M: 28}); out.sez = sez;
+        let yG = ySopra(sez, z(0.4), 0) - 0.5;
+        for (const [t0, t1, w, h] of [[0.06, 0.8, 0.82, 0.12], [0.1, 0.72, 0.66, 0.1], [0.16, 0.6, 0.46, 0.09]]){
+          const sup = [[t0, w * 0.7, 0.01], [t0 + 0.03, w, h], [t1 - 0.06, w, h], [t1, w * 0.5, 0.01]].map(([t, a, bt]) => ({c: V3(0, yG, z(t)), u: AX, a: a * W / 2, bt: bt * H + 0.01, bb: 0.5, n: 5}));
+          P.loft('scafo', sup, {M: 16});
+          for (const l of [1, -1]) for (let y = yG + 1.6; y < yG + h * H - 1; y += 3.4) K.filaFinestre(sup, z(t0 + 0.04), z(t1 - 0.07), y, l, 1.3, 14);
+          P.box('accento', 0, yG + h * H + 0.05, z((t0 + t1) / 2), w * W * 0.9, 0.2, (t1 - t0) * L * 0.8);
+          yG += h * H * 0.97;
+        }
+        for (const t of [0.24, 0.38, 0.52]) K.cupola(0, yG - 0.4, z(t), W * 0.36, H * 0.14, L * 0.08);
+        K.torre(out.I, z(0.64), yG - 0.6, Math.max(14, W * 0.3), Math.max(12, L * 0.05), Math.max(10, H * 0.2), {area: 'Ponte di comando'});
+        fianchi(sez, 0.06, 0.88, H, [0.3, 0.2, 0.1, 0, -0.12], 14);
+        for (const l of [1, -1]) K.striscia(sez, z(0.02), z(0.97), -H * 0.22, l, H * 0.05, 'accento');
+        motori(4, H * 0.12, -H * 0.05, z(0), 2.4);
+        for (const l of [1, -1]) K.gondola(l * W * 0.56, -H * 0.1, z(0.02), z(0.22), H * 0.1);
+        K.dettagli(an, 80, Math.max(0.8, L * 0.004), nn => nn.y < 0.2, r);
+        luciPos(W, z(0.5));
+        out.yPiede = carrello(C, K, sez, L, [[W * 0.3, z(0.12)], [-W * 0.3, z(0.12)], [W * 0.3, z(0.5)], [-W * 0.3, z(0.5)], [W * 0.22, z(0.85)], [-W * 0.22, z(0.85)]], Math.max(4, H * 0.14), Math.max(0.6, H * 0.025));
+        out.scritta = {z: z(0.86), y: -H * 0.12, h: H * 0.08};
+        zoneGiganti(P, out, sez, L, [
+          {t0: 0.04, t1: 0.14, tipo: 'macchine', area: 'Sala macchine'},
+          {t0: 0.18, t1: 0.52, tipo: 'quartiere', area: 'Ponte passeggeri', grandi: ['teatro', 'ristorante', 'piazza'], stanze: ['suite', 'suite', 'negozio', 'bar', 'suite', 'ristorante', 'negozio', 'suite', 'palestra', 'suite', 'negozio', 'bar', 'suite', 'biblioteca'], riempi: ['suite', 'suite', 'negozio', 'bar', 'alloggi']},
+          {t0: 0.56, t1: 0.86, tipo: 'quartiere', area: 'Ponte del mare', grandi: ['piscina', 'salotto', 'piscina'], stanze: ['bar', 'suite', 'palestra', 'negozio', 'suite', 'ristorante', 'suite'], riempi: ['suite', 'suite', 'negozio', 'bar', 'suite']}
+        ], r, Y0);
+        break;
+      }
+      case 2: {   // Altair: nave accademia a freccia, con due gondole laterali e l'hangar dei caccia scuola
+        W = 0.17 * L; H = 0.09 * L;
+        sez = profilo(W, H, [[0, 0.8, 0.7, 0.8, 0, 2], [0.05, 0.95, 0.85, 0.95, 0, 2], [0.4, 1, 1, 1, 0, 2], [0.75, 0.7, 0.8, 0.75, 0, 1.8], [0.93, 0.3, 0.4, 0.35, -0.03, 1.7], [1, 0.03, 0.05, 0.04, -0.05, 1.6]]);
+        an = P.loft('scafo', sez, {M: 10, piatto: true, fase: Math.PI / 10}); out.sez = sez;
+        for (const l of [1, -1]){
+          K.gondola(l * W * 0.75, 0, z(0.04), z(0.46), H * 0.2);
+          for (const t of [0.15, 0.35]) P.box('scafo2', l * W * 0.6, 0, z(t), W * 0.32, H * 0.1, L * 0.05);
+          K.striscia(sez, z(0.4), z(0.95), H * 0.05, l, H * 0.05, 'accento');
+        }
+        K.torre(out.I, z(0.5), ySopra(sez, z(0.5), 0) - 0.6, Math.max(14, W * 0.25), Math.max(12, L * 0.05), Math.max(12, H * 0.35), {area: 'Ponte di comando'});
+        fianchi(sez, 0.06, 0.8, H, [0.2, 0.08, -0.08, -0.2], 12);
+        motori(3, H * 0.18, 0, z(0), 2.4);
+        K.dettagli(an, 160, Math.max(0.8, L * 0.005), nn => true, r);
+        K.dettagli(an, 60, Math.max(0.8, L * 0.005), nn => nn.y > -0.3, r, true);
+        for (let i = 0; i < 3; i++) K.antenna((i - 1) * W * 0.1, ySopra(sez, z(0.32), 0), z(0.32), H * 0.3);
+        luciPos(W * 1.9, z(0.25));
+        out.yPiede = carrello(C, K, sez, L, [[W * 0.3, z(0.12)], [-W * 0.3, z(0.12)], [W * 0.3, z(0.45)], [-W * 0.3, z(0.45)], [W * 0.2, z(0.78)], [-W * 0.2, z(0.78)]], Math.max(4, H * 0.18), Math.max(0.6, H * 0.03));
+        out.scritta = {z: z(0.72), y: -H * 0.08, h: H * 0.09};
+        zoneGiganti(P, out, sez, L, [
+          {t0: 0.04, t1: 0.12, tipo: 'macchine', area: 'Sala macchine'},
+          {t0: 0.15, t1: 0.3, tipo: 'hangar', area: 'Hangar scuola', lato: -1},
+          {t0: 0.33, t1: 0.68, tipo: 'quartiere', area: 'Accademia', grandi: ['aulamagna', 'biblioteca', 'mensa'], stanze: ['aula', 'aula', 'laboratorio', 'biblioteca', 'aula', 'palestra', 'dormitorio', 'aula', 'riunioni', 'laboratorio', 'aula', 'infermeria', 'dormitorio', 'aula'], riempi: ['dormitorio', 'alloggi', 'aula', 'magazzino', 'magazzino', 'laboratorio']}
+        ], r, Y0);
+        break;
+      }
+      case 3: {   // Antares: portacaccia larga e piatta, due hangar (uno per fianco), ponte di volo
+        W = 0.28 * L; H = 0.08 * L;
+        sez = profilo(W, H, [[0, 0.8, 0.8, 0.8, 0, 5], [0.04, 0.95, 0.95, 0.95, 0, 5], [0.8, 1, 1, 1, 0, 5], [0.93, 0.75, 0.85, 0.65, 0, 4], [1, 0.3, 0.6, 0.25, 0.05, 3]]);
+        an = P.loft('scafo', sez, {M: 24}); out.sez = sez;
+        const yD = ySopra(sez, z(0.5), 0);
+        P.box('scuro', 0, yD + 0.5, z(0.5), W * 0.88, 1, L * 0.86);
+        for (let t = 0.1; t < 0.92; t += 0.035){ P.box('luci', 0, yD + 1.05, z(t), W * 0.012, 0.05, L * 0.012); for (const l of [1, -1]) K.luce(l * W * 0.4, yD + 1.1, z(t), l > 0 ? 0xff3020 : 0x30ff40, false); }
+        for (const l of [1, -1]) P.box('accento', l * W * 0.18, yD + 1.02, z(0.5), W * 0.01, 0.05, L * 0.8);
+        K.torre(out.I, z(0.55), yD + 0.8, Math.max(18, W * 0.1), Math.max(24, L * 0.06), Math.max(24, H * 0.6), {x: W * 0.36, area: 'Ponte di comando'});
+        fianchi(sez, 0.05, 0.9, H, [0.25, 0.1, -0.05, -0.2], 16);
+        motori(5, H * 0.16, 0, z(0), 2.4, 2);
+        K.dettagli(an, 200, Math.max(1, L * 0.004), nn => Math.abs(nn.y) < 0.8, r);
+        for (let i = 0; i < 6; i++) K.torretta((i % 2 ? 1 : -1) * W * 0.46, yD - 1, z(0.15 + i * 0.13), Math.max(4, H * 0.1), false, (i % 2 ? 1 : -1) * 0.9);
+        luciPos(W, z(0.5));
+        out.yPiede = carrello(C, K, sez, L, [[W * 0.35, z(0.1)], [-W * 0.35, z(0.1)], [W * 0.35, z(0.5)], [-W * 0.35, z(0.5)], [W * 0.3, z(0.85)], [-W * 0.3, z(0.85)]], Math.max(5, H * 0.18), Math.max(0.8, H * 0.03));
+        out.scritta = {z: z(0.88), y: -H * 0.12, h: H * 0.1};
+        zoneGiganti(P, out, sez, L, [
+          {t0: 0.04, t1: 0.12, tipo: 'macchine', area: 'Sala macchine'},
+          {t0: 0.15, t1: 0.36, tipo: 'hangar', area: 'Hangar di poppa', lato: 1},
+          {t0: 0.39, t1: 0.62, tipo: 'quartiere', area: 'Equipaggio', ponti: 2, grandi: ['mensa', 'riunioni'], stanze: ['armeria', 'dormitorio', 'infermeria', 'officina', 'palestra', 'dormitorio', 'comunicazioni', 'capitano', 'magazzino', 'dormitorio', 'bar'], riempi: ['dormitorio', 'alloggi', 'armeria', 'officina', 'magazzino']},
+          {t0: 0.65, t1: 0.86, tipo: 'hangar', area: 'Hangar di prua', lato: -1}
+        ], r, Y0 + 0.4);
+        break;
+      }
+      case 4: {   // Rigel: nave scientifica, grande sfera abitata davanti, spina lunga, reattore e radiatori dietro
+        const Rh = 0.085 * L;
+        sez = sezioni(L, [[0.6, Rh * 0.2, Rh * 0.2, Rh * 0.2, 0, 2], [0.63, Rh * 0.75, Rh * 0.75, Rh * 0.75, 0, 2], [0.7, Rh, Rh, Rh, 0, 2], [0.9, Rh, Rh, Rh, 0, 2], [0.97, Rh * 0.75, Rh * 0.75, Rh * 0.75, 0, 2], [1, Rh * 0.2, Rh * 0.2, Rh * 0.2, 0, 2]]);
+        an = P.loft('scafo', sez, {M: 36}); out.sez = sez; W = Rh * 2; H = Rh * 2;
+        for (const [a0, a1] of [[0.1, 0.4], [0.6, 0.9]]) vetroArco(P, sez, z(0.965), z(0.99), a0 * Math.PI, a1 * Math.PI, 0.01);
+        const rs = 0.018 * L;
+        P.cil('scafo2', 0, 0, z(0.36), rs, rs, L * 0.5, 20);
+        for (let t = 0.12; t < 0.6; t += 0.035) P.toro('accento', 0, 0, z(t), rs * 1.03, rs * 0.06, 20, 4);
+        for (let i = 0; i < 4; i++){ const a = i / 4 * Math.PI * 2 + Math.PI / 4; K.radiatore(Math.cos(a) * (rs + L * 0.06), Math.sin(a) * (rs + L * 0.06), z(0.28), L * 0.11, L * 0.16, a); }
+        for (const l of [1, -1]) K.solare(l * rs, 0, z(0.48), l, 7, L * 0.022, L * 0.05);
+        P.sfera('scafo', 0, 0, z(0.08), L * 0.05, 1, 1, 1.3, 28);
+        motori(1, L * 0.035, 0, z(0.02), 1);
+        for (let i = 0; i < 6; i++){ const a = i / 6 * Math.PI * 2; K.ugello(Math.cos(a) * L * 0.035, Math.sin(a) * L * 0.035, z(0.025) - L * 0.012, L * 0.01, L * 0.012); }
+        for (let i = 0; i < 6; i++){ const a = i / 6 * Math.PI * 2; P.cil('scafo2', Math.cos(a) * (rs + Rh * 0.3), Math.sin(a) * (rs + Rh * 0.3), z(0.56), Rh * 0.25, Rh * 0.25, L * 0.06, 14); }
+        K.parabola(0, Rh + 2, z(0.82), Math.max(10, L * 0.03), V3(0, 1, 0.5));
+        K.parabola(Rh * 0.7, Rh * 0.6, z(0.72), Math.max(5, L * 0.012), V3(1, 0.6, 0.2));
+        for (const l of [1, -1]) for (let y = -Rh * 0.5; y <= Rh * 0.5; y += Rh * 0.25) K.filaFinestre(sez, z(0.66), z(0.94), y, l, 1.1, 10);
+        K.dettagli(an, 120, Math.max(1, L * 0.003), nn => true, r);
+        K.torre(out.I, z(0.8), Rh * 0.93, Math.max(14, Rh * 0.35), Math.max(14, L * 0.035), 10, {area: 'Ponte di comando'});
+        luciPos(W, z(0.8)); K.luce(0, -Rh - 1, z(0.8), 0xffffff, true);
+        const yP = -Rh - Math.max(8, Rh * 0.2);
+        for (const t of [0.68, 0.92]) for (const l of [1, -1]) K.gamba(C, l * Rh * 0.5, z(t), yFondo(sez, z(t), l * Rh * 0.5) + 0.5, yP, Math.max(1, Rh * 0.03));
+        for (const l of [1, -1]) K.gamba(C, l * L * 0.025, z(0.08), -L * 0.035, yP, Math.max(1, Rh * 0.03));
+        out.yPiede = yP;
+        out.scritta = {z: z(0.75), y: -Rh * 0.35, h: Rh * 0.12};
+        sala(out.I, Math.min(L * 0.03, 22), -4.5, 9, z(0.06), z(0.06) + Math.min(60, L * 0.07), 'macchine', 'Sala macchine');   // nel reattore (col treno interno)
+        zoneGiganti(P, out, sez, L, [
+          {t0: 0.64, t1: 0.71, tipo: 'serra', area: 'Serra'},
+          {t0: 0.73, t1: 0.95, tipo: 'quartiere', area: 'Laboratori', grandi: ['osservatorio', 'biblioteca', 'mensa'], stanze: ['laboratorio', 'laboratorio', 'comunicazioni', 'osservatorio', 'laboratorio', 'infermeria', 'riunioni', 'laboratorio', 'biblioteca', 'alloggi', 'laboratorio', 'palestra'], riempi: ['laboratorio', 'alloggi', 'alloggi', 'comunicazioni', 'magazzino', 'osservatorio']}
+        ], r, Y0);
+        break;
+      }
+      case 5: {   // Deneb: nave mercato a scatola, galleria di vetro in cima, container e insegne colorate
+        W = 0.2 * L; H = 0.11 * L;
+        sez = profilo(W, H, [[0, 0.85, 0.85, 0.85, 0, 6], [0.04, 1, 1, 1, 0, 6], [0.86, 1, 1, 1, 0, 6], [0.95, 0.8, 0.8, 0.75, 0, 5], [1, 0.45, 0.5, 0.4, 0, 4]]);
+        an = P.loft('scafo', sez, {M: 24}); out.sez = sez;
+        const yT = ySopra(sez, z(0.5), 0);
+        const gal = [[0.12, 0.01], [0.15, 1], [0.6, 1], [0.63, 0.01]].map(([t, f]) => ({c: V3(0, yT - 0.5, z(t)), u: AX, a: W * 0.14 * Math.max(0.05, f), bt: H * 0.16 * Math.max(0.05, f), bb: 0.5, n: 2.2}));
+        P.loft('vetro', gal, {M: 20});
+        for (let t = 0.15; t <= 0.6; t += 0.03) P.geo('scuro', new THREE.TorusGeometry(1, 0.35 / (W * 0.14), 4, 20, Math.PI), matrice(0, yT - 0.5, z(t), 0, 0, 0, W * 0.14 * 1.01, H * 0.16 * 1.01, 1));
+        const pal = [[0.8, 0.25, 0.15], [0.15, 0.35, 0.7], [0.85, 0.6, 0.12], [0.2, 0.55, 0.3], [0.55, 0.2, 0.4], [0.9, 0.45, 0.1]], cw = 5.8, ch = 6.2, cl = 29;
+        for (const l of [1, -1]) for (let t = 0.66; t < 0.92; t += 0.05) for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) if (r() > 0.12) K.container(l * (W * 0.18 + i * (cw + 0.3)), yT + ch / 2 + j * (ch + 0.2), z(t), cw, ch, cl, unoDi(r, pal));
+        for (const l of [1, -1]) for (let i = 0; i < 9; i++){ const t = 0.12 + i * 0.085, xx = l * xScafo(sez, z(t), H * 0.2); P.box(unoDi(r, ['accento', 'oro', 'scafo2']), xx + l * 0.15, H * 0.2, z(t), 0.3, H * 0.12, L * 0.05); K.luce(xx + l * 0.5, H * 0.28, z(t), unoDi(r, [0xff40a0, 0x40d0ff, 0xffd040, 0x60ff80]), false); }
+        fianchi(sez, 0.05, 0.92, H, [0.36, 0.06, -0.1, -0.26, -0.4], 16);
+        K.torre(out.I, z(0.95), ySopra(sez, z(0.95), 0) - 0.6, Math.max(14, W * 0.2), Math.max(12, L * 0.035), Math.max(10, H * 0.25), {area: 'Ponte di comando'});
+        motori(4, H * 0.15, 0, z(0), 2.4, 2);
+        K.dettagli(an, 160, Math.max(1, L * 0.004), nn => true, r, true);
+        luciPos(W, z(0.5));
+        out.yPiede = carrello(C, K, sez, L, [[W * 0.35, z(0.08)], [-W * 0.35, z(0.08)], [W * 0.35, z(0.5)], [-W * 0.35, z(0.5)], [W * 0.35, z(0.9)], [-W * 0.35, z(0.9)]], Math.max(5, H * 0.14), Math.max(0.8, H * 0.025));
+        out.scritta = {z: z(0.85), y: H * 0.36, h: H * 0.1};
+        zoneGiganti(P, out, sez, L, [
+          {t0: 0.03, t1: 0.1, tipo: 'macchine', area: 'Sala macchine'},
+          {t0: 0.13, t1: 0.34, tipo: 'quartiere', area: 'Mercato', grandi: ['piazza', 'ristorante', 'piazza'], stanze: ['negozio', 'negozio', 'bar', 'negozio', 'ristorante', 'negozio', 'negozio', 'bar', 'negozio', 'negozio2', 'negozio', 'ristorante', 'negozio'], riempi: ['negozio', 'negozio', 'negozio2', 'bar', 'ristorante', 'magazzino']},
+          {t0: 0.37, t1: 0.47, tipo: 'stiva', area: 'Stiva'},
+          {t0: 0.5, t1: 0.72, tipo: 'quartiere', area: 'Alloggi', grandi: ['mensa', 'palestra'], stanze: ['alloggi', 'infermeria', 'lavanderia', 'alloggi', 'biblioteca', 'alloggi', 'capitano', 'comunicazioni'], riempi: ['alloggi', 'alloggi', 'dormitorio', 'magazzino', 'suite']}
+        ], r, Y0);
+        break;
+      }
+      case 6: {   // Aldebaran: nave fabbrica, blocchi squadrati, ciminiere, gru e radiatori
+        W = 0.18 * L; H = 0.1 * L;
+        sez = profilo(W, H, [[0, 0.9, 0.9, 0.9, 0, 8], [0.03, 1, 1, 1, 0, 8], [0.9, 1, 1, 1, 0, 8], [0.96, 0.75, 0.7, 0.75, -0.05, 5], [1, 0.4, 0.35, 0.4, -0.08, 4]]);
+        an = P.loft('scafo', sez, {M: 20, piatto: true, fase: Math.PI / 4}); out.sez = sez;
+        const yT = ySopra(sez, z(0.5), 0);
+        for (const [t, w, h, l] of [[0.2, 0.7, 0.35, 0.12], [0.36, 0.5, 0.5, 0.1], [0.55, 0.8, 0.25, 0.16], [0.74, 0.55, 0.4, 0.1]]){
+          P.box('scafo2', 0, yT + h * H / 2, z(t), w * W, h * H, l * L);
+          for (const l2 of [1, -1]) for (let y = yT + 3; y < yT + h * H - 2; y += 4) P.box('finestre', l2 * (w * W / 2 + 0.03), y, z(t), 0.06, 1.0, l * L * 0.8);
+        }
+        for (let i = 0; i < 6; i++){ const x = (i % 2 ? 1 : -1) * W * 0.3, t = 0.28 + Math.floor(i / 2) * 0.14, hh = H * (0.6 + r() * 0.5); P.cil('scuro', x, yT + hh / 2, z(t), H * 0.06, H * 0.07, hh, 14, -Math.PI / 2); P.toro('accento', x, yT + hh * 0.85, z(t), H * 0.065, H * 0.012, 14, 4, Math.PI / 2); K.luce(x, yT + hh + 1, z(t), 0xff4020, true); }
+        for (const l of [1, -1]){ K.traliccio(V3(l * W * 0.42, yT, z(0.62)), V3(l * W * 0.42, yT + H * 0.9, z(0.62)), Math.max(3, H * 0.06)); K.traliccio(V3(l * W * 0.42, yT + H * 0.9, z(0.62)), V3(l * W * 0.42, yT + H * 0.9, z(0.9)), Math.max(2.5, H * 0.05)); }
+        for (const l of [1, -1]) for (const s of [1, -1]) K.radiatore(l * (W / 2 + L * 0.05), s * H * 0.25, z(0.12), L * 0.1, L * 0.12, 0);
+        fianchi(sez, 0.05, 0.9, H, [0.3, 0.12, -0.1, -0.3], 14);
+        K.torre(out.I, z(0.9), yT, Math.max(16, W * 0.22), Math.max(14, L * 0.03), Math.max(14, H * 0.3), {tipo: 'controllo', area: 'Sala di controllo'});
+        motori(4, H * 0.17, -H * 0.1, z(0), 2.4);
+        K.dettagli(an, 200, Math.max(1, L * 0.004), nn => true, r);
+        K.dettagli(an, 80, Math.max(1, L * 0.004), nn => nn.y > -0.3, r, true);
+        luciPos(W, z(0.5));
+        out.yPiede = carrello(C, K, sez, L, [[W * 0.35, z(0.1)], [-W * 0.35, z(0.1)], [W * 0.35, z(0.5)], [-W * 0.35, z(0.5)], [W * 0.35, z(0.88)], [-W * 0.35, z(0.88)]], Math.max(6, H * 0.15), Math.max(1, H * 0.03));
+        out.scritta = {z: z(0.94), y: -H * 0.12, h: H * 0.09};
+        zoneGiganti(P, out, sez, L, [
+          {t0: 0.03, t1: 0.1, tipo: 'macchine', area: 'Sala macchine'},
+          {t0: 0.13, t1: 0.22, tipo: 'raffineria', area: 'Fonderia'},
+          {t0: 0.25, t1: 0.42, tipo: 'quartiere', area: 'Officine', grandi: ['officina2', 'magazzino2'], stanze: ['officina', 'officina', 'magazzino', 'laboratorio', 'officina', 'controllo2', 'officina', 'magazzino', 'officina', 'infermeria'], riempi: ['officina', 'officina', 'magazzino', 'magazzino', 'laboratorio']},
+          {t0: 0.45, t1: 0.55, tipo: 'raffineria', area: 'Raffineria'},
+          {t0: 0.58, t1: 0.75, tipo: 'quartiere', area: 'Alloggi operai', grandi: ['mensa', 'palestra'], stanze: ['dormitorio', 'dormitorio', 'lavanderia', 'bar', 'dormitorio', 'infermeria', 'dormitorio'], riempi: ['dormitorio', 'alloggi', 'dormitorio', 'suite', 'magazzino']}
+        ], r, Y0);
+        break;
+      }
+      case 7: {   // Betelgeuse: fortezza a pugnale, fiancate con le torrette, torre altissima
+        W = 0.18 * L; H = 0.08 * L;
+        sez = profilo(W, H, [[0, 0.7, 0.55, 0.7, 0, 1.8], [0.05, 0.9, 0.75, 0.9, 0, 1.8], [0.35, 1, 0.9, 1, 0, 1.8], [0.7, 0.75, 0.7, 0.75, 0, 1.8], [0.9, 0.3, 0.3, 0.32, -0.03, 1.7], [1, 0.02, 0.03, 0.03, -0.05, 1.6]]);
+        an = P.loft('scafo', sez, {M: 8, piatto: true, fase: Math.PI / 8}); out.sez = sez;
+        for (const l of [1, -1]){
+          const sp = [[0.1, 0.01], [0.14, 1], [0.6, 1], [0.66, 0.01]].map(([t, f]) => ({c: V3(l * W * 0.5, -H * 0.1, z(t)), u: AX, a: W * 0.08 * Math.max(0.05, f), bt: H * 0.22 * Math.max(0.05, f), bb: H * 0.22 * Math.max(0.05, f), n: 3}));
+          P.loft('scafo2', sp, {M: 8, piatto: true, fase: Math.PI / 8});
+          for (let i = 0; i < 6; i++) K.torretta(l * W * 0.5, -H * 0.1 + H * 0.2, z(0.17 + i * 0.075), Math.max(4, H * 0.08), false, l * 0.5);
+          K.striscia(sez, z(0.6), z(0.95), 0, l, H * 0.05, 'accento');
+        }
+        const yT = ySopra(sez, z(0.4), 0);
+        for (const [t0, t1, w, h] of [[0.12, 0.55, 0.45, 0.06], [0.2, 0.46, 0.28, 0.06]]){
+          const sup = [[t0, w * 0.6, 0.01], [t0 + 0.03, w, h], [t1 - 0.03, w, h], [t1, w * 0.6, 0.01]].map(([t, a, bt]) => ({c: V3(0, yT - 0.5, z(t)), u: AX, a: a * W / 2, bt: bt * L * 0.1 + 0.01, bb: 0.5, n: 4}));
+          P.loft('scafo2', sup, {M: 8, piatto: true, fase: Math.PI / 8});
+        }
+        K.torre(out.I, z(0.34), yT + L * 0.011, Math.max(18, W * 0.14), Math.max(14, L * 0.025), Math.max(40, H * 0.7), {area: 'Ponte di comando'});
+        for (const t of [0.62, 0.7, 0.78]) K.torretta(0, ySopra(sez, z(t), 0) - 0.5, z(t), Math.max(7, H * 0.16));
+        for (const t of [0.5, 0.7]) K.torretta(0, yFondo(sez, z(t), 0) + 0.5, z(t), Math.max(7, H * 0.15), true);
+        fianchi(sez, 0.08, 0.62, H, [0.2, 0.1, -0.1], 14);
+        motori(4, H * 0.15, 0, z(0), 2.3, 2);
+        K.dettagli(an, 280, Math.max(1, L * 0.004), nn => true, r);
+        K.dettagli(an, 120, Math.max(1, L * 0.004), nn => nn.y > -0.5, r, true);
+        luciPos(W * 1.2, z(0.4));
+        out.yPiede = carrello(C, K, sez, L, [[W * 0.3, z(0.1)], [-W * 0.3, z(0.1)], [W * 0.3, z(0.45)], [-W * 0.3, z(0.45)], [W * 0.2, z(0.75)], [-W * 0.2, z(0.75)]], Math.max(8, H * 0.2), Math.max(1.2, H * 0.025));
+        out.scritta = {z: z(0.82), y: -H * 0.1, h: H * 0.08};
+        zoneGiganti(P, out, sez, L, [
+          {t0: 0.04, t1: 0.1, tipo: 'macchine', area: 'Sala macchine'},
+          {t0: 0.13, t1: 0.26, tipo: 'hangar', area: 'Hangar', lato: 1},
+          {t0: 0.29, t1: 0.42, tipo: 'quartiere', area: 'Caserma', grandi: ['mensa', 'palestra', 'aulamagna'], stanze: ['armeria', 'dormitorio', 'armeria', 'infermeria', 'dormitorio', 'officina', 'armeria', 'dormitorio', 'comunicazioni', 'dormitorio'], riempi: ['dormitorio', 'armeria', 'alloggi', 'magazzino', 'officina']},
+          {t0: 0.45, t1: 0.57, tipo: 'quartiere', area: 'Comando', grandi: ['riunioni2', 'controllo2'], stanze: ['comunicazioni', 'riunioni', 'capitano', 'comunicazioni', 'laboratorio', 'riunioni', 'alloggi', 'biblioteca'], riempi: ['comunicazioni', 'alloggi', 'riunioni', 'magazzino']}
+        ], r, Y0);
+        break;
+      }
+      case 8: {   // Polaris: nave città, scafo rotondo con una grande cupola di vetro sopra una città di palazzi
+        W = 0.14 * L; H = 0.11 * L;
+        sez = profilo(W, H, [[0, 0.7, 0.7, 0.7, 0, 2.2], [0.05, 0.95, 0.95, 0.95, 0, 2.2], [0.85, 1, 1, 1, 0, 2.2], [0.95, 0.7, 0.7, 0.7, 0, 2.1], [1, 0.15, 0.15, 0.15, 0, 2]]);
+        an = P.loft('scafo', sez, {M: 32}); out.sez = sez;
+        const yT = ySopra(sez, z(0.6), 0) - H * 0.06, wc = W * 0.7, lc = L * 0.34, zc = z(0.62);
+        P.geo('scafo2', new THREE.CylinderGeometry(1, 1, 2, 40), matrice(0, yT, zc, 0, 0, 0, wc / 2 + 1, 1, lc / 2 + 1));
+        for (let i = 0; i < 46; i++){
+          const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * 0.85, x = Math.cos(a) * rr * wc / 2, zz = zc + Math.sin(a) * rr * lc / 2;
+          const hh = (1 - rr * 0.7) * H * (0.15 + r() * 0.3), bw = 6 + r() * W * 0.05;
+          P.box(r() < 0.5 ? 'scafo' : 'scafo2', x, yT + hh / 2, zz, bw, hh, bw * (0.8 + r() * 0.6));
+          for (const sx of [1, -1]) P.box('finestre', x + sx * (bw / 2 + 0.03), yT + hh / 2, zz, 0.06, hh * 0.85, bw * 0.7);
+          K.luce(x, yT + hh + 0.6, zz, 0xffe0a0, false);
+        }
+        P.geo('vetro', new THREE.SphereGeometry(1, 40, 14, 0, Math.PI * 2, 0, Math.PI / 2), matrice(0, yT + 0.5, zc, 0, 0, 0, wc / 2, H * 0.55, lc / 2));
+        for (let i = 0; i < 8; i++) P.geo('scuro', new THREE.TorusGeometry(1, 0.004, 4, 30, Math.PI), matrice(0, yT + 0.5, zc - lc / 2 + lc * (i + 0.5) / 8, 0, 0, 0, wc / 2 * Math.sqrt(1 - Math.pow((i + 0.5) / 4 - 1, 2)), H * 0.55 * Math.sqrt(1 - Math.pow((i + 0.5) / 4 - 1, 2)), 1));
+        fianchi(sez, 0.06, 0.92, H, [0.25, 0.12, 0, -0.12, -0.25], 16);
+        K.torre(out.I, z(0.88), ySopra(sez, z(0.88), 0) - 0.6, Math.max(18, W * 0.15), Math.max(16, L * 0.025), Math.max(16, H * 0.2), {area: 'Ponte di comando'});
+        for (const l of [1, -1]) K.solare(l * W * 0.45, 0, z(0.2), l, 6, L * 0.03, L * 0.06);
+        motori(5, H * 0.13, 0, z(0), 2.4, 2);
+        K.dettagli(an, 200, Math.max(1.5, L * 0.003), nn => nn.y < 0.4, r);
+        luciPos(W, z(0.5)); K.luce(0, -H / 2 - 1, z(0.5), 0xffffff, true);
+        out.yPiede = carrello(C, K, sez, L, [[W * 0.3, z(0.1)], [-W * 0.3, z(0.1)], [W * 0.3, z(0.5)], [-W * 0.3, z(0.5)], [W * 0.25, z(0.88)], [-W * 0.25, z(0.88)]], Math.max(8, H * 0.12), Math.max(1.5, H * 0.02));
+        out.scritta = {z: z(0.35), y: -H * 0.05, h: H * 0.08};
+        zoneGiganti(P, out, sez, L, [
+          {t0: 0.03, t1: 0.08, tipo: 'macchine', area: 'Sala macchine'},
+          {t0: 0.11, t1: 0.18, tipo: 'serra', area: 'Campi coltivati'},
+          {t0: 0.21, t1: 0.33, tipo: 'quartiere', area: 'Centro città', grandi: ['piazza', 'teatro', 'piazza'], stanze: ['negozio', 'biblioteca', 'ristorante', 'negozio', 'aula', 'bar', 'negozio2', 'infermeria', 'negozio', 'palestra', 'ristorante'], riempi: ['negozio', 'bar', 'ristorante', 'negozio', 'negozio2', 'suite']},
+          {t0: 0.36, t1: 0.48, tipo: 'quartiere', area: 'Residenze', grandi: ['piazza', 'mensa', 'piscina'], stanze: ['alloggi', 'suite', 'alloggi', 'lavanderia', 'alloggi', 'aula', 'suite', 'alloggi'], riempi: ['alloggi', 'alloggi', 'suite', 'suite', 'dormitorio']}
+        ], r, Y0);
+        break;
+      }
+      default: {   // Canopo: nave madre enorme, cuneo con la spina dorsale, due gondole sotto e tre hangar
+        W = 0.2 * L; H = 0.075 * L;
+        sez = profilo(W, H, [[0, 0.75, 0.6, 0.7, 0, 2.6], [0.05, 0.92, 0.8, 0.9, 0, 2.6], [0.4, 1, 0.9, 1, 0, 2.6], [0.75, 0.7, 0.65, 0.7, 0, 2.4], [0.93, 0.25, 0.25, 0.25, -0.03, 2.2], [1, 0.02, 0.03, 0.03, -0.05, 2]]);
+        an = P.loft('scafo', sez, {M: 10, piatto: true, fase: Math.PI / 10}); out.sez = sez;
+        const sp = [[0.06, 0.01], [0.1, 1], [0.66, 0.8], [0.74, 0.01]].map(([t, f]) => ({c: V3(0, ySopra(sez, z(0.4), 0) - 1, z(t)), u: AX, a: W * 0.12 * Math.max(0.05, f), bt: H * 0.3 * Math.max(0.05, f), bb: 1, n: 3}));
+        const an2 = P.loft('scafo2', sp, {M: 10, piatto: true, fase: Math.PI / 10});
+        for (const l of [1, -1]){
+          const g = [[0.05, 0.6], [0.1, 1], [0.6, 1], [0.7, 0.4]].map(([t, f]) => ({c: V3(l * W * 0.3, -H * 0.55, z(t)), u: AX, a: W * 0.1 * f, bt: H * 0.22 * f, bb: H * 0.22 * f, n: 2.4}));
+          P.loft('scafo2', g, {M: 18});
+          K.ugello(l * W * 0.3, -H * 0.55, z(0.05) - H * 0.25, H * 0.2, H * 0.24);
+          for (let y = -H * 0.18; y < H * 0.25; y += H * 0.07) K.filaFinestre(sez, z(0.08), z(0.7), y, l, 1.6, 18);
+          K.striscia(sez, z(0.7), z(0.95), 0, l, H * 0.05, 'accento');
+          for (let i = 0; i < 7; i++) K.torretta(l * xScafo(sez, z(0.12 + i * 0.09), H * 0.2) * 0.8, ySopra(sez, z(0.12 + i * 0.09), W * 0.3) - 1, z(0.12 + i * 0.09), Math.max(6, H * 0.06), false, l * 0.8);
+        }
+        K.torre(out.I, z(0.5), ySopra(sez, z(0.4), 0) - 1 + H * 0.28, Math.max(24, W * 0.08), Math.max(24, L * 0.02), Math.max(30, H * 0.3), {area: 'Ponte di comando'});
+        motori(6, H * 0.12, 0, z(0), 2.3, 2);
+        K.dettagli(an, 320, Math.max(2, L * 0.003), nn => true, r);
+        K.dettagli(an, 140, Math.max(2, L * 0.003), nn => nn.y > -0.5, r, true);
+        K.dettagli(an2, 80, Math.max(2, L * 0.003), nn => nn.y > 0, r);
+        for (let i = 0; i < 6; i++) K.antenna((i - 2.5) * W * 0.03, ySopra(sez, z(0.4), 0) - 1 + H * 0.3, z(0.3 - i * 0.02), H * 0.25);
+        luciPos(W, z(0.4)); K.luce(0, 0, z(1) + 1, 0xffffff, true);
+        out.yPiede = carrello(C, K, sez, L, [[W * 0.3, z(0.1)], [-W * 0.3, z(0.1)], [W * 0.32, z(0.45)], [-W * 0.32, z(0.45)], [W * 0.22, z(0.78)], [-W * 0.22, z(0.78)]], Math.max(12, H * 0.6), Math.max(2, H * 0.02));
+        out.scritta = {z: z(0.82), y: -H * 0.1, h: H * 0.08};
+        zoneGiganti(P, out, sez, L, [
+          {t0: 0.04, t1: 0.08, tipo: 'macchine', area: 'Sala macchine'},
+          {t0: 0.1, t1: 0.18, tipo: 'hangar', area: 'Hangar 1', lato: 1},
+          {t0: 0.2, t1: 0.27, tipo: 'quartiere', area: 'Ponte A', grandi: ['mensa', 'piazza', 'aulamagna'], stanze: ['armeria', 'dormitorio', 'infermeria', 'officina', 'comunicazioni', 'palestra', 'dormitorio', 'bar', 'laboratorio'], riempi: ['dormitorio', 'alloggi', 'armeria', 'officina', 'magazzino', 'negozio']},
+          {t0: 0.29, t1: 0.34, tipo: 'serra', area: 'Serra'},
+          {t0: 0.36, t1: 0.43, tipo: 'quartiere', area: 'Ponte B', grandi: ['teatro', 'ristorante', 'piscina'], stanze: ['suite', 'capitano', 'riunioni', 'biblioteca', 'negozio', 'alloggi', 'aula', 'bar'], riempi: ['alloggi', 'suite', 'negozio', 'bar', 'dormitorio']},
+          {t0: 0.45, t1: 0.53, tipo: 'hangar', area: 'Hangar 2', lato: -1}
+        ], r, Y0);
+        break;
+      }
+    }
+  }
+
+  // =====================================================================
+  // ---------- Catalogo: 11 famiglie × 10 navi ----------
   // =====================================================================
   const FAMIGLIE = [
     {id: 'caccia', nome: 'Caccia', fn: caccia, min: 9, max: 21, varianti: 5, volo: {agil: 2.2, tRot: 0.15, tAcc: 0.35, vel: 4},
@@ -8670,13 +9182,27 @@ const navi = (function(){
     {id: 'ammiraglia', nome: 'Ammiraglie', fn: ammiraglia, min: 1000, max: 3600, varianti: 3, volo: {agil: 0.15, tRot: 2.2, tAcc: 4.5, vel: 2},
      nomi: ['Leviatano', 'Arca', 'Colosso', 'Titano', 'Nuova Speranza', 'Olimpo', 'Atlantide', 'Orione', 'Fenice', 'Nettuno'],
      stili: ['navale', 'civile', 'militare', 'antracite', 'scientifico', 'corsaro', 'navale', 'civile', 'militare', 'antracite'],
-     descr: ['portaerei con il ponte di volo', 'nave colonia con due anelli abitati che girano', 'corazzata gigante']}
+     descr: ['portaerei con il ponte di volo', 'nave colonia con due anelli abitati che girano', 'corazzata gigante']},
+    {id: 'gigante', nome: 'Navi giganti', fn: gigante, min: 240, max: 1900, varianti: 10, volo: {agil: 0.2, tRot: 1.9, tAcc: 4.0, vel: 2.1},
+     lunghezze: [240, 310, 380, 460, 560, 680, 820, 1000, 1350, 1900],
+     nomi: ['Sirio', 'Vega', 'Altair', 'Antares', 'Rigel', 'Deneb', 'Aldebaran', 'Betelgeuse', 'Polaris', 'Canopo'],
+     stili: ['ospedale', 'lusso', 'navale', 'mimetico', 'scientifico', 'antracite', 'industriale', 'corsaro', 'civile', 'militare'],
+     descr: ['ospedale: dentro c\'è un ospedale intero, con reparti, infermerie, laboratori, una piazza e il giardino di cura',
+             'da crociera, con suite, teatro, ristoranti, negozi, bar e due piscine',
+             'accademia, con aule, aula magna, biblioteca, dormitori e l\'hangar dei caccia scuola',
+             'portacaccia larga e piatta, con il ponte di volo e due grandi hangar',
+             'scientifica, con la grande sfera dei laboratori, l\'osservatorio, la serra e il reattore in fondo alla spina',
+             'mercato, con negozi, grandi magazzini, ristoranti, piazze coperte e una stiva enorme',
+             'fabbrica, con officine, fonderia, raffineria e gli alloggi degli operai',
+             'fortezza a pugnale, con la caserma, la sala del consiglio, l\'hangar e decine di torrette',
+             'città, con una cupola di vetro sopra i palazzi, campi coltivati, teatro, piazze e residenze',
+             'madre, la più grande di tutte: due ponti abitati, teatro, piscina, serra e due hangar']}
   ];
   const CATALOGO = [];
   FAMIGLIE.forEach((f, fi) => {
     for (let k = 0; k < 10; k++){
       const r = rng(1000 + fi * 37 + k * 7);
-      const L = Math.round((f.min + (f.max - f.min) * (k + 0.15 + r() * 0.7) / 10) * 10) / 10;   // tutte di misura diversa
+      const L = f.lunghezze ? f.lunghezze[k] : Math.round((f.min + (f.max - f.min) * (k + 0.15 + r() * 0.7) / 10) * 10) / 10;   // tutte di misura diversa
       CATALOGO.push({id: fi * 10 + k, fam: fi, famiglia: f, k, nome: f.nomi[k], L, stile: f.stili[k], variante: k % f.varianti, seme: 1 + fi * 100 + k * 13});
     }
   });
@@ -8693,6 +9219,7 @@ const navi = (function(){
       case 'fregata': return Math.round(L * 1.1);
       case 'industriale': return Math.round(L * 0.35);
       case 'incrociatore': return Math.round(L * 1.8);
+      case 'gigante': return Math.round(L * [3, 6, 4, 2.5, 1.2, 4, 2, 3, 12, 3][def.k]);
       default: return Math.round(L * (def.variante === 1 ? 18 : 2.6));
     }
   }
@@ -9162,7 +9689,7 @@ const navi = (function(){
     return null;
   }
   function azioneB(){
-    if (!N){ avviso('Non hai ancora una nave: premi N per sceglierne una tra 100', 3500); return; }
+    if (!N){ avviso('Non hai ancora una nave: premi N per sceglierne una tra 110', 3500); return; }
     if (modo === 'pilota'){ if (N.D.I.cabinaSola) esci(); else alzati(); return; }
     if (modo === 'dentro'){
       const I = N.D.I, se = I.sedile;
@@ -9530,7 +10057,7 @@ const navi = (function(){
     modo = null;
     nuovaPrima();
     navePartenza = true;
-    setTimeout(() => { if (N && !modo) avviso('Qui davanti c\'è una navetta: avvicinati e premi B per salire. Con N scegli tra 100 navi spaziali', 6500); }, 5600);
+    setTimeout(() => { if (N && !modo) avviso('Qui davanti c\'è una navetta: avvicinati e premi B per salire. Con N scegli tra 110 navi spaziali', 6500); }, 5600);
   };
   // il segnalino "TU": ai comandi segna la nave quando è piccola sullo schermo; a piedi dentro non serve
   const segnoPrima = aggiornaSegno;
@@ -9635,9 +10162,9 @@ const navi = (function(){
 
   // --- menu delle navi (tasto N): elenco, scheda e anteprima che gira ---
   const SINGOLARE = {caccia: 'Caccia', navetta: 'Navetta', esploratore: 'Esploratore', corvetta: 'Corvetta', cargo: 'Cargo', yacht: 'Yacht',
-                     fregata: 'Fregata', industriale: 'Nave', incrociatore: 'Incrociatore', ammiraglia: 'Ammiraglia,'};
+                     fregata: 'Fregata', industriale: 'Nave', incrociatore: 'Incrociatore', ammiraglia: 'Ammiraglia,', gigante: 'Nave'};
   const elMenu = document.createElement('div'); elMenu.id = 'naviMenu';
-  elMenu.innerHTML = `<div class="pan" id="naviLista"><h2>🚀 Navi spaziali</h2><div style="opacity:.7">100 navi, tutte guidabili e con l'interno. Frecce ↑ ↓ per scegliere</div></div>
+  elMenu.innerHTML = `<div class="pan" id="naviLista"><h2>🚀 Navi spaziali</h2><div style="opacity:.7">110 navi, tutte guidabili e con l'interno. Frecce ↑ ↓ per scegliere</div></div>
     <div class="pan" id="naviScheda"></div><div id="naviSotto">Trascina per girare la nave · rotellina per avvicinare · Invio: chiama qui · N o Esc: chiudi</div><div id="naviAttesa">Costruzione della nave...</div>`;
   document.body.appendChild(elMenu);
   const elLista = elMenu.querySelector('#naviLista'), elScheda = elMenu.querySelector('#naviScheda'), elAttesa = elMenu.querySelector('#naviAttesa');
@@ -9858,7 +10385,7 @@ const navi = (function(){
   {
     const info = document.getElementById('info');
     if (info && !info.innerHTML.includes('N: navi')){
-      const riga = 'N: navi spaziali (100, scegli e chiama)<br>B: sali / scendi / guida la nave<br>';
+      const riga = 'N: navi spaziali (110, scegli e chiama)<br>B: sali / scendi / guida la nave<br>';
       info.innerHTML = info.innerHTML.includes('H: nascondi') ? info.innerHTML.replace(/(H: nascondi)/, riga + '$1') : info.innerHTML.replace('Esc: menu', riga + 'Esc: menu');
     }
   }
