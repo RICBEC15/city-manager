@@ -104,6 +104,7 @@
     <div class="riga"><span>Orbite dei pianeti</span><input type="checkbox" id="iOrbite"></div>
     <div class="riga"><span>Mostra comandi a schermo</span><input type="checkbox" id="iComandi"></div>
     <div class="riga"><span>Visuale in prima persona (tasto V)</span><input type="checkbox" id="iPrima"></div>
+    <div class="nota" style="font-size:12px;opacity:.6">Immagini dei pianeti: Solar System Scope (solarsystemscope.com, licenza CC BY 4.0) e NASA.</div>
     <button class="secondario" data-indietro>Indietro</button>
   </div>
 </div>
@@ -233,6 +234,509 @@ scene.add(cielo);
   cielo.children.forEach(o => o.renderOrder = -1);
 })();
 
+// =====================================================================
+// ---------- Pianeti realistici (24 dic): aria e cielo, notte con le luci, nuvole, rilievi, ombre ----------
+// =====================================================================
+// L'aria si calcola come nella realtà, in piccolo: la luce della stella attraversa l'aria e una parte viene diffusa
+// verso di te. Il blu si diffonde più del rosso: di giorno il cielo è azzurro, al tramonto la luce che arriva da lontano
+// ha perso il blu ed è arancione, dall'altra parte del pianeta è notte. Lo stesso calcolo dà il bagliore ai bordi visto
+// dallo spazio, il cielo visto da terra e la foschia sulle cose lontane (anche sul pianeta visto dall'alto).
+// Ogni corpo con l'aria ha c.ariaU: i valori del calcolo, condivisi da suolo, sfera, nuvole e cielo di quel corpo.
+// Le misure sono in raggi del pianeta; tau = quanto è "spessa" l'aria in verticale per rosso, verde e blu.
+const ariaQ = {value: 1};      // con la grafica bassa il calcolo fa meno passi
+const GLSL_ARIA = `
+uniform vec3 aC; uniform float aR; uniform float aTop; uniform float aH;
+uniform vec3 aBeta; uniform vec3 aMie; uniform float aG; uniform vec3 aSole; uniform vec3 aLuce; uniform float aQ; uniform float aEsp;
+// quanta aria attraversa la luce da un punto (a distanza r dal centro, mu = coseno con la verticale) fino a fuori
+float aChap(float r, float mu){
+  float X = 1.0 / aH, h = max(r - 1.0, 0.0) / aH, c = sqrt(X + h);
+  if (mu >= 0.0) return aH * c / (c * mu + 1.0) * exp(-h);
+  float x0 = sqrt(max(1.0 - mu * mu, 0.0)) * (X + h), c0 = sqrt(x0);
+  return aH * (2.0 * c0 * exp(min(X - x0, 40.0)) - c / (1.0 - c * mu) * exp(-h));
+}
+float aSuolo(vec3 o, vec3 d){   // dove il raggio incontra il suolo (la sfera di raggio 1), altrimenti 1e9
+  float b = dot(o, d), cc = dot(o, o) - 1.0, D = b * b - cc;
+  if (D < 0.0) return 1e9;
+  float t = -b - sqrt(D);
+  return t > 0.0 ? t : 1e9;
+}
+// dalla luce dell'aria al colore sullo schermo. Come l'occhio: da terra il cielo è luminoso, dallo spazio (dove domina
+// il suolo illuminato) molto meno (aEsp); i colori molto forti restano colorati (tramonti arancioni, non bianchi)
+vec3 aLin(vec3 c){ return pow(max(c, vec3(0.0)), vec3(2.2)); }
+vec3 aDis(vec3 c){ return pow(max(c, vec3(0.0)), vec3(0.4545)); }
+vec3 aCielo(vec3 x){ vec3 c = x * aEsp; float m = max(max(c.r, c.g), c.b); return mix(1.0 - exp(-c), c / max(m, 1e-6) * (1.0 - exp(-m)), 0.5); }
+vec3 aTono(vec3 x){ return aDis(aCielo(x)); }
+vec3 aFoschia(vec3 col, vec3 dentro, vec3 tr){ return aDis(aLin(col) * tr + aCielo(dentro)); }   // le cose lontane viste attraverso l'aria
+// luce che l'aria manda verso di te lungo il raggio da o in direzione d (centro del pianeta = 0) fino a tFine;
+// trasm = quanto passa di quello che c'è dietro
+void aAria(vec3 o, vec3 d, float tFine, float n, out vec3 dentro, out vec3 trasm){
+  dentro = vec3(0.0); trasm = vec3(1.0);
+  float b = dot(o, d), cc = dot(o, o) - aTop * aTop, D = b * b - cc;
+  if (D <= 0.0) return;
+  float s = sqrt(D), t0 = max(0.0, -b - s), t1 = min(-b + s, tFine);
+  if (t1 <= t0) return;
+  n = max(3.0, floor(n * aQ));
+  float ds = (t1 - t0) / n, prof = 0.0;
+  vec3 ext = aBeta + aMie * 1.1, som = vec3(0.0), somM = vec3(0.0);
+  for (int i = 0; i < 16; i++){
+    if (float(i) >= n) break;
+    vec3 p = o + d * (t0 + ds * (float(i) + 0.5));
+    float r = length(p), rho = exp(-(r - 1.0) / aH) * ds;
+    prof += rho * 0.5;
+    float ch = aChap(r, dot(p, aSole) / r);
+    vec3 tv = exp(-ext * prof) * rho;
+    som += tv * exp(-ext * ch);
+    somM += tv * exp(-ext * ch * 0.4);   // la luce che arriva da tutto il resto del cielo (diffusa più volte)
+    prof += rho * 0.5;
+  }
+  float ct = dot(d, aSole), g2 = aG * aG;
+  float fR = 0.0596831 * (1.0 + ct * ct);
+  float fM = 0.0795775 * (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * aG * ct, 1e-4), 1.5);
+  vec3 sc = aBeta + aMie;
+  dentro = aLuce * (som * (aBeta * fR + aMie * fM) + somM * sc * (sc / max(max(sc.r, sc.g), max(sc.b, 1e-9))) * 0.07);
+  trasm = exp(-ext * prof);
+}
+// la luce della stella che arriva al suolo dopo aver attraversato l'aria (arancione al tramonto)
+vec3 aLuceSuolo(float mu){ return exp(-(aBeta + aMie * 1.1) * aChap(1.0, mu)); }
+// la stessa, come la vede l'occhio (che si abitua: di giorno quasi bianca, al tramonto arancione)
+vec3 aLuceOcchio(float mu){ return pow(aLuceSuolo(mu), vec3(0.7)) * 1.12; }
+`;
+// hKm = altezza di scala (km), tauR = parte "azzurra" (rosso, verde, blu), tauM = polvere e foschia, g = quanto la polvere manda la luce in avanti
+const ARIA_DATI = {
+  Terra:   {hKm: 8,    tauR: [0.0464, 0.108, 0.265], tauM: [0.05, 0.05, 0.05],  g: 0.76},
+  Venere:  {hKm: 15.9, tauR: [0.8, 1.5, 3.0],        tauM: [2.2, 2.0, 1.3],     g: 0.7},
+  Marte:   {hKm: 11.1, tauR: [0.004, 0.009, 0.02],   tauM: [0.42, 0.28, 0.17],  g: 0.65},   // polvere: cielo color caramello, tramonti azzurri
+  Giove:   {hKm: 27,   tauR: [0.04, 0.08, 0.16],     tauM: [0.16, 0.14, 0.1],   g: 0.6},
+  Saturno: {hKm: 59.5, tauR: [0.04, 0.07, 0.12],     tauM: [0.3, 0.26, 0.18],   g: 0.6},
+  Urano:   {hKm: 27.7, tauR: [0.08, 0.22, 0.32],     tauM: [0.12, 0.2, 0.22],   g: 0.5},
+  Nettuno: {hKm: 19.7, tauR: [0.08, 0.2, 0.45],      tauM: [0.08, 0.1, 0.14],   g: 0.5},
+  Titano:  {hKm: 40,   tauR: [0.04, 0.08, 0.16],     tauM: [2.0, 1.2, 0.5],     g: 0.6},    // foschia arancione
+  Plutone: {hKm: 50,   tauR: [0.002, 0.004, 0.009],  tauM: [0.008, 0.01, 0.016], g: 0.5}    // velo azzurro sottilissimo
+};
+function datiAria(c){
+  if (!c.suaStella && ARIA_DATI[c.nome]) return ARIA_DATI[c.nome];
+  if (!c.atmosfera || !c.suaStella) return null;
+  const rnd = generatore(hashStr(c.nome + '|aria')); rnd();
+  const col = c.atmosfera, k = 0.5 + rnd() * 1.3, hk = Math.max(4, Math.min(30, 8 * 9.81 / (c.gravita || 9.81)));
+  const T = ARIA_DATI.Terra.tauR;
+  switch (c.tipo){
+    case 'oceano':     return {hKm: hk, tauR: T.map(v => v * k), tauM: [0.05, 0.05, 0.05].map(v => v * (0.5 + rnd())), g: 0.76};
+    case 'lava':       return {hKm: hk * 1.4, tauR: [0.03, 0.06, 0.12], tauM: col.map(v => v * (0.6 + rnd() * 1.4)), g: 0.65};
+    case 'deserto':    return {hKm: hk, tauR: [0.01, 0.02, 0.04], tauM: col.map(v => v * (0.15 + rnd() * 0.45)), g: 0.65};
+    case 'roccioso':   return {hKm: hk, tauR: T.map(v => v * (0.15 + rnd() * 0.4)), tauM: [0.02, 0.02, 0.02], g: 0.7};
+    case 'gassoso':    return {hKm: 40, tauR: [0.04, 0.08, 0.15], tauM: col.map(v => v * (0.15 + rnd() * 0.2)), g: 0.6};
+    case 'ghiacciato': return {hKm: 25, tauR: [0.06, 0.18, 0.35].map(v => v * k), tauM: col.map(v => v * 0.1), g: 0.5};
+  }
+  return null;
+}
+function uniformAria(raggio, d){
+  const H = d.hKm * 1000 / raggio;
+  return {aC: {value: new THREE.Vector3()}, aR: {value: raggio}, aTop: {value: 1 + Math.max(12 * H, 0.004)}, aH: {value: H},
+          aBeta: {value: new THREE.Vector3(d.tauR[0], d.tauR[1], d.tauR[2]).divideScalar(H)},
+          aMie: {value: new THREE.Vector3(d.tauM[0], d.tauM[1], d.tauM[2]).divideScalar(H)},
+          aG: {value: d.g}, aSole: {value: new THREE.Vector3(0, 1, 0)}, aLuce: {value: new THREE.Vector3(1, 1, 1)}, aQ: ariaQ, aEsp: {value: 12}};
+}
+function uniformAriaVuota(){ return uniformAria(1, {hKm: 0.001, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.7}); }
+const NOMI_ARIA = ['aC', 'aR', 'aTop', 'aH', 'aBeta', 'aMie', 'aG', 'aSole', 'aLuce', 'aEsp'];
+function collegaAria(mat, U){   // il materiale usa l'aria del corpo (gli stessi oggetti: si aggiornano insieme)
+  if (!mat || !mat.uniforms) return;
+  for (const k of NOMI_ARIA) mat.uniforms[k] = U ? U[k] : uniformAriaVuota()[k];
+  if (mat.uniforms.conAria) mat.uniforms.conAria.value = U ? 1 : 0;
+}
+const ariaTerraU = uniformAria(R, ARIA_DATI.Terra);
+const VS_POS = `#include <common>
+  #include <logdepthbuf_pars_vertex>
+  varying vec3 vP;
+  void main(){ vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p;
+  #include <logdepthbuf_vertex>
+  }`;
+// il cielo e il bagliore: una sfera attorno al pianeta, vista da dentro (da terra: il cielo) e da fuori (dallo spazio: il bordo)
+function materialeAria(U){
+  return new THREE.ShaderMaterial({
+    uniforms: U,
+    vertexShader: VS_POS,
+    fragmentShader: GLSL_ARIA + `varying vec3 vP;
+      #include <logdepthbuf_pars_fragment>
+      void main(){
+        #include <logdepthbuf_fragment>
+        vec3 o = -aC / aR, d = normalize(vP), dentro, tr;
+        aAria(o, d, aSuolo(o, d), 12.0, dentro, tr);
+        gl_FragColor = vec4(aTono(dentro), 1.0);
+      }`,
+    side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false
+  });
+}
+const TEX_NERA = (() => { const t = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); t.needsUpdate = true; return t; })();
+const TEX_GRIGIA = (() => { const t = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); t.needsUpdate = true; return t; })();
+const TEX_BIANCA = (() => { const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); t.needsUpdate = true; return t; })();
+// rumore liscio 3D per le nuvole viste da vicino (nella scheda video)
+const GLSL_RUMORE = `
+float rHash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float rNoise(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(rHash(i), rHash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(rHash(i + vec3(0.0, 1.0, 0.0)), rHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+             mix(mix(rHash(i + vec3(0.0, 0.0, 1.0)), rHash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(rHash(i + vec3(0.0, 1.0, 1.0)), rHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z); }
+`;
+// nuvole di un pianeta: una sfera un po' più grande, con l'immagine delle nuvole che scorre (giro); da vicino più dettagli.
+// modo 0: immagine in grigio = quanto è nuvoloso, colore unico; modo 1: immagine a colori, nuvole fitte (Venere)
+function materialeNuvole(tex, U, colore, modo){
+  return new THREE.ShaderMaterial({
+    uniforms: Object.assign({mappa: {value: tex}, soleV: uSoleV, giro: {value: 0}, colore: {value: new THREE.Color(colore === undefined ? 0xffffff : colore)},
+                             densita: {value: 1}, dettaglio: {value: 0}, conAria: {value: 0}, modo: {value: modo || 0}, rN: {value: 1}, warpK: {value: 0}}, U || uniformAriaVuota()),
+    vertexShader: `#include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec3 vN; varying vec3 vP; varying vec2 vUv; varying vec3 vO;
+      void main(){ vUv = uv; vO = position; vN = normalize(normalMatrix * normal); vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p;
+      #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: GLSL_ARIA + GLSL_RUMORE + `uniform sampler2D mappa; uniform vec3 soleV; uniform float giro; uniform vec3 colore; uniform float densita;
+      uniform float dettaglio; uniform float conAria; uniform float modo; uniform float rN; uniform float warpK;
+      varying vec3 vN; varying vec3 vP; varying vec2 vUv; varying vec3 vO;
+      #include <logdepthbuf_pars_fragment>
+      void main(){
+        #include <logdepthbuf_fragment>
+        vec2 uvN = vec2(vUv.x - giro, vUv.y);
+        if (warpK > 0.0){ vec3 q = normalize(vO) * 150.0; uvN += (vec2(rNoise(q) + 0.5 * rNoise(q * 2.2 + 5.3), rNoise(q + 19.7) + 0.5 * rNoise(q * 2.2 + 9.1)) / 1.5 - 0.5) * vec2(0.0045, 0.009) * warpK; }   // bordi non a quadretti
+        vec4 t = texture2D(mappa, uvN);
+        float a = modo > 0.5 ? densita : t.r, tono = 1.0;
+        if (dettaglio > 0.0 && modo < 0.5){   // da vicino: bordi e buchi delle nuvole più fini
+          vec3 q = normalize(vO) * dettaglio;
+          float n = rNoise(q) * 0.5 + rNoise(q * 2.13) * 0.3 + rNoise(q * 4.41) * 0.2;
+          a = clamp((a - 0.5 + (n - 0.5) * 0.8) * 1.6 + 0.5, 0.0, 1.0) * smoothstep(0.02, 0.2, t.r);
+          // e dentro le nuvole fitte grumi più chiari e più scuri, con punti più sottili da cui si intravede il suolo
+          // (grumi di 1-2 km: solo quando un pixel è abbastanza piccolo da vederli, se no sarebbero puntini che sfarfallano)
+          float kG = 1.0 - smoothstep(250.0, 900.0, length(fwidth(vP)));
+          float m = mix(0.5, rNoise(q * 9.3) * 0.6 + rNoise(q * 21.7) * 0.4, kG);
+          tono = 1.0 + 0.16 * (n - 0.5) + 0.14 * (m - 0.5);
+          a *= 1.0 - 0.3 * (1.0 - smoothstep(0.3, 0.7, m)) * kG;
+        }
+        a *= modo > 0.5 ? 1.0 : densita;
+        if (a < 0.01) discard;
+        vec3 N = normalize(vN), L = normalize(soleV - vP);
+        float nl = dot(N, L), giorno = smoothstep(-0.15, 0.25, nl);
+        vec3 luce = conAria > 0.5 ? pow(exp(-(aBeta + aMie * 1.1) * aChap(rN, nl)), vec3(0.7)) * 1.12 : vec3(1.0);   // la luce che arriva fin lassù
+        float sotto = gl_FrontFacing ? 1.0 : 0.6;   // viste da sotto sono più scure
+        vec3 base = modo > 0.5 ? t.rgb : colore;
+        gl_FragColor = vec4(base * tono * (0.025 + 1.05 * giorno * luce * sotto), a);
+      }`,
+    extensions: {derivatives: true},
+    transparent: true, depthWrite: false, side: THREE.DoubleSide
+  });
+}
+// stelle e Sole: il bordo più scuro del centro (come il Sole vero) e la superficie a granuli
+const uTexSole = {value: TEX_BIANCA};
+function materialeStella(colore, seme){
+  return new THREE.ShaderMaterial({
+    uniforms: {colore: {value: new THREE.Color(colore)}, mappa: uTexSole, spost: {value: ((seme || 0) % 997) / 997}},
+    vertexShader: `#include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec3 vN; varying vec3 vP; varying vec2 vUv;
+      void main(){ vUv = uv; vN = normalize(normalMatrix * normal); vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p;
+      #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `uniform vec3 colore; uniform sampler2D mappa; uniform float spost;
+      varying vec3 vN; varying vec3 vP; varying vec2 vUv;
+      #include <logdepthbuf_pars_fragment>
+      void main(){
+        #include <logdepthbuf_fragment>
+        float mu = max(dot(normalize(vN), normalize(-vP)), 0.0);
+        float g = texture2D(mappa, vec2(vUv.x + spost, vUv.y)).r;
+        gl_FragColor = vec4(colore * (0.38 + 0.62 * pow(mu, 0.55)) * (0.72 + 0.56 * g) * 1.3, 1.0);
+      }`
+  });
+}
+// anelli: illuminati dalla stella, con l'ombra del pianeta; dal lato in ombra passa un po' di luce
+function materialeAnello(tex){
+  return new THREE.ShaderMaterial({
+    uniforms: {mappa: {value: tex}, soleV: uSoleV, pC: {value: new THREE.Vector3()}, rP: {value: 1}, anN: {value: new THREE.Vector3(0, 1, 0)}},
+    vertexShader: `#include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec3 vP; varying vec2 vUv;
+      void main(){ vUv = uv; vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p;
+      #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `uniform sampler2D mappa; uniform vec3 soleV; uniform vec3 pC; uniform float rP; uniform vec3 anN;
+      varying vec3 vP; varying vec2 vUv;
+      #include <logdepthbuf_pars_fragment>
+      void main(){
+        #include <logdepthbuf_fragment>
+        vec4 t = texture2D(mappa, vUv);
+        if (t.a < 0.004) discard;
+        vec3 L = normalize(soleV - vP), V = normalize(-vP);
+        vec3 oc = vP - pC; float b = dot(oc, L);
+        float om = 1.0;   // ombra del pianeta: il raggio verso la stella passa troppo vicino al centro del pianeta
+        if (b < 0.0) om = 0.05 + 0.95 * smoothstep(0.985, 1.0, sqrt(max(dot(oc, oc) - b * b, 0.0)) / rP);
+        float lato = abs(dot(anN, L));
+        float k = 0.12 + 0.88 * smoothstep(0.0, 0.1, lato);
+        if (dot(anN, L) * dot(anN, V) < 0.0) k *= 0.25 + 0.6 * (1.0 - t.a);   // dal lato in ombra: solo la luce che passa
+        gl_FragColor = vec4(t.rgb * k * om, t.a);
+      }`,
+    transparent: true, side: THREE.DoubleSide, depthWrite: false
+  });
+}
+
+// ---------- rilievi veri del suolo: colline, montagne, crateri, vulcani, dune ----------
+// Il suolo vicino (dove cammini) ha l'altezza vera in ogni punto: le forme grandi vengono dall'immagine del pianeta
+// (continenti, catene di montagne, crateri e vulcani grandi), le colline e le forme piccole da un rumore a più scale
+// (da 40 km fino a 25 m), i crateri e i coni vulcanici piccoli da "celle" dello spazio. Solo terreno: niente oggetti.
+// Si cammina e si atterra esattamente sul suolo disegnato (stessi triangoli).
+const RILIEVO_VERO = {Luna: {cr: 1, det: 1}, Mercurio: {cr: 1, det: 1}, Venere: {cr: 0.12, coni: 0.6, det: 0.8},
+  Marte: {cr: 0.45, det: 1, dune: 0.3, vulcaniVeri: [[18.65, -133.8, 300, 21900], [11.92, -104.08, 230, 18200], [1.48, -112.96, 190, 14000], [-8.26, -121.06, 220, 17700]]},
+  Phobos: {cr: 1, det: 1}, Deimos: {cr: 0.8, det: 0.8}, Io: {cr: 0, coni: 1, det: 0.7}, Europa: {cr: 0.1, det: 0.35, crepe: 1},
+  Ganimede: {cr: 0.7, det: 0.8, crepe: 0.4}, Callisto: {cr: 1, det: 0.9}, Titano: {cr: 0.08, det: 0.6, dune: 0.7}, Tritone: {cr: 0.3, det: 0.6, crepe: 0.5},
+  Plutone: {cr: 0.4, det: 0.8}, Cerere: {cr: 0.9, det: 0.9}, Caronte: {cr: 0.7, det: 0.8, crepe: 0.3}, Encelado: {cr: 0.5, det: 0.6, crepe: 1}};
+const RILIEVO_TIPO = {lava: {cr: 0.12, coni: 1, det: 1.1}, deserto: {cr: 0.4, det: 0.8, dune: 1}, roccioso: {cr: 0.9, det: 1, coni: 0.15},
+  oceano: {cr: 0, det: 1, coni: 0.08}, ghiaccio: {cr: 0.6, det: 0.6, crepe: 1}};
+const LMIN_GEO = 25;   // la più piccola collina fatta di triangoli (metri); le forme più piccole sono solo disegnate
+function datiRilievo(c){
+  if (c.ril !== undefined) return c.ril;
+  if (!c.atterrabile || c.terra){ c.ril = null; return null; }
+  const base = (!c.suaStella && RILIEVO_VERO[c.nome]) || RILIEVO_TIPO[c.tipo] || {cr: 0.8, det: 0.9};
+  const g = c.gravita || 1.6, Rc = c.raggio;
+  const ril = {det: Math.min(0.004 * Rc, Math.max(150, 500 * Math.sqrt(9.81 / g))) * base.det,   // altezza delle colline più grandi (m)
+               cr: base.cr || 0, coni: base.coni || 0, dune: base.dune || 0, crepe: base.crepe || 0,
+               rum: rumoreDi(hashStr(c.nome + '|suolo')), seme: hashStr(c.nome + '|celle') & 0x7fffffff,
+               maxProf: 0.0045 * Rc, vulcani: null};
+  if (base.vulcaniVeri) ril.vulcani = base.vulcaniVeri.map(([lat, lon, rk, h]) => {
+    const t = (90 - lat) * GRADI, u = (lon + 180) * GRADI;
+    return {x: -Math.cos(u) * Math.sin(t), y: Math.cos(t), z: Math.sin(u) * Math.sin(t), rho: rk * 1000 / Rc, h: Math.min(h, 0.01 * Rc), cosMax: Math.cos(1.16 * rk * 1000 / Rc)};
+  });
+  c.ril = ril;
+  return ril;
+}
+function hashCella(i, j, k, s){
+  let h = Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ Math.imul(k, 83492791) ^ s;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+const SCALE_CRATERI = [24000, 6000, 1500, 380, 95], PROB_CRATERI = [0.3, 0.4, 0.45, 0.5, 0.5];
+const SCALE_CONI = [36000, 12000, 4000], PROB_CONI = [0.12, 0.18, 0.22];
+// forme grandi dall'immagine del pianeta (metri), lette in mezzo tra i pixel
+function altezzaGrande(c, x, y, z){
+  const A = c.altezze, W = c.altW, H = c.altH;
+  let u = Math.atan2(z, -x) / (2 * Math.PI); if (u < 0) u += 1;
+  const v = Math.acos(Math.max(-1, Math.min(1, y))) / Math.PI;
+  const fx = u * W - 0.5, fy = Math.max(0, Math.min(H - 1.001, v * H - 0.5));
+  const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+  const xa = ((x0 % W) + W) % W, xb = (xa + 1) % W, ya = y0 * W, yb = Math.min(H - 1, y0 + 1) * W;
+  return (A[ya + xa] * (1 - tx) + A[ya + xb] * tx) * (1 - ty) + (A[yb + xa] * (1 - tx) + A[yb + xb] * tx) * ty;
+}
+// altezza del suolo (metri sopra la sfera del corpo) nella direzione (x, y, z) del corpo, normalizzata;
+// lMin = la più piccola forma che serve (metri): da lontano bastano quelle grandi
+function altezzaSuolo(c, x, y, z, lMin){
+  const r = c.ril;
+  if (!r) return 0;
+  const Rc = c.raggio, n = r.rum.n;
+  let h = c.altezze ? altezzaGrande(c, x, y, z) : 0;
+  const acqua = c.acqua ? campionaTex(c.acqua, c.altW, c.altH, x, y, z) / 255 : 0;   // mare e laghi di lava: piatti
+  if (acqua > 0.995) return h;
+  if (r.vulcani) for (const v of r.vulcani){   // i grandi vulcani veri (Marte: Olympus Mons e i vulcani di Tharsis)
+    const cv = x * v.x + y * v.y + z * v.z;
+    if (cv < v.cosMax) continue;
+    const d = Math.acos(Math.min(1, cv)) / v.rho;
+    if (d >= 1.15) continue;
+    let hv = d < 1 ? v.h * (1 - Math.pow(d, 1.6)) : 0;
+    hv *= 1 - THREE.MathUtils.smoothstep(d, 0.9, 1.0) * 0.25;        // la scarpata del bordo
+    if (d < 0.13) hv -= v.h * 0.14 * (1 - (d / 0.13) ** 2);         // la caldera in cima
+    h += hv;
+  }
+  const hBase = h; h = 0;
+  // colline e montagne piccole: rumore a più scale (da 40 km in giù), più forte nelle zone accidentate
+  const f0 = Rc / 40000;
+  const rug = 0.25 + 1.5 * n(x * f0 * 0.09 + 31.7, y * f0 * 0.09, z * f0 * 0.09 - 12.1);
+  let F = f0, a = r.det * rug, l = 40000;
+  for (let i = 0; i < 12 && l >= LMIN_GEO; i++){
+    const w = l >= 2 * lMin ? 1 : l <= lMin ? 0 : (l - lMin) / lMin;
+    if (w <= 0) break;
+    let v = n(x * F + i * 7.13, y * F - i * 3.71, z * F + i * 1.93) * 2 - 1;
+    if (i < 3) v = (0.6 - Math.abs(v)) * 1.4;   // le più grandi a creste (come le montagne vere)
+    h += a * v * w;
+    F *= 2; a *= 0.5743; l *= 0.5;
+  }
+  const X = x * Rc, Y = y * Rc, Z = z * Rc;
+  // crateri: lo spazio è diviso in cubetti, in qualche cubetto c'è un cratere (posto e grandezza dal codice del cubetto)
+  if (r.cr > 0) for (let s = 0; s < SCALE_CRATERI.length; s++){
+    const L = SCALE_CRATERI[s];
+    if (L > 0.04 * Rc || L * 0.5 < lMin) continue;
+    const ci = Math.floor(X / L), cj = Math.floor(Y / L), ck = Math.floor(Z / L), hs = hashCella(ci, cj, ck, r.seme + s * 977);
+    if ((hs & 1023) / 1024 > PROB_CRATERI[s] * r.cr) continue;
+    const f1 = ((hs >>> 10) & 255) / 255, f2 = ((hs >>> 18) & 63) / 63, f3 = ((hs >>> 24) & 63) / 63;
+    const rr = L * (0.1 + 0.2 * ((hs >>> 5) & 31) / 31);
+    const dx = X - (ci + 0.3 + 0.4 * f1) * L, dy = Y - (cj + 0.3 + 0.4 * f2) * L, dz = Z - (ck + 0.3 + 0.4 * f3) * L;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz) / rr;
+    if (d >= 1.8) continue;
+    const prof = Math.min(r.maxProf, rr * 2 * (s < 2 ? 0.09 : 0.18)), bordo = prof * 0.28;
+    h += d < 1 ? -prof + (prof + bordo) * d * d : bordo * Math.exp(-(((d - 1) / 0.32) ** 2));
+  }
+  // coni vulcanici, con il cratere in cima
+  if (r.coni > 0) for (let s = 0; s < SCALE_CONI.length; s++){
+    const L = SCALE_CONI[s];
+    if (L > 0.05 * Rc || L * 0.3 < lMin) continue;
+    const ci = Math.floor(X / L), cj = Math.floor(Y / L), ck = Math.floor(Z / L), hs = hashCella(ci, cj, ck, r.seme + 5003 + s * 131);
+    if ((hs & 1023) / 1024 > PROB_CONI[s] * r.coni) continue;
+    const f1 = ((hs >>> 10) & 255) / 255, f2 = ((hs >>> 18) & 63) / 63, f3 = ((hs >>> 24) & 63) / 63;
+    const rr = L * (0.15 + 0.13 * ((hs >>> 5) & 31) / 31);
+    const dx = X - (ci + 0.32 + 0.36 * f1) * L, dy = Y - (cj + 0.32 + 0.36 * f2) * L, dz = Z - (ck + 0.32 + 0.36 * f3) * L;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz) / rr;
+    if (d >= 1) continue;
+    const alto = Math.min(0.006 * Rc, rr * (s === 0 ? 0.12 : 0.3)), cal = 0.16;
+    h += d < cal ? alto * Math.pow(1 - cal, 1.4) - alto * 0.3 * (1 - (d / cal) ** 2) : alto * Math.pow(1 - d, 1.4);
+  }
+  // dune di sabbia nelle pianure
+  if (r.dune > 0 && lMin < 120){
+    const w = 1 - THREE.MathUtils.smoothstep(lMin, 60, 120);
+    const s = (X * 0.8 + Z * 0.6) / 260 + 4 * n(X / 1800 + 3.3, Y / 1800, Z / 1800);
+    h += r.dune * 9 * w * (Math.pow(Math.abs(Math.sin(Math.PI * s)), 0.6) - 0.5) * (0.6 + 0.8 * n(X / 5000, Y / 5000 + 9.1, Z / 5000));
+  }
+  // creste e fessure del ghiaccio
+  if (r.crepe > 0){
+    const v = 1 - Math.abs(2 * n(x * f0 * 0.35 + 5.5, y * f0 * 0.35, z * f0 * 0.35) - 1);
+    h += r.crepe * 120 * Math.pow(v, 10) * (1 + Math.min(1, r.det / 400));
+  }
+  return hBase + h * (1 - acqua);
+}
+// un valore di un'immagine del corpo (Uint8 o Int16, larga W) nella direzione (x, y, z), in mezzo tra i pixel
+function campionaTex(A, W, H, x, y, z){
+  let u = Math.atan2(z, -x) / (2 * Math.PI); if (u < 0) u += 1;
+  const v = Math.acos(Math.max(-1, Math.min(1, y))) / Math.PI;
+  const fx = u * W - 0.5, fy = Math.max(0, Math.min(H - 1.001, v * H - 0.5));
+  const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+  const xa = ((x0 % W) + W) % W, xb = (xa + 1) % W, ya = y0 * W, yb = Math.min(H - 1, y0 + 1) * W;
+  return (A[ya + xa] * (1 - tx) + A[ya + xb] * tx) * (1 - ty) + (A[yb + xa] * (1 - tx) + A[yb + xb] * tx) * ty;
+}
+
+// ---------- aggiornamento di ogni fotogramma: dove sono il centro e la stella di ogni corpo con l'aria, nuvole che girano ----------
+const corpiAria = new Set();   // i corpi (generati) con aria, nuvole o anelli: si aggiornano solo questi
+const _aV = new THREE.Vector3(), _aS = new THREE.Vector3(), _aQ = new THREE.Quaternion(), _aCol = new THREE.Color();
+let tempoNuvole = 0;
+function aggiornaAriaCorpo(c, centro, stella, luce, dt){
+  const U = c.ariaU;
+  if (U){
+    const q = (camera.position.distanceTo(centro) - c.raggio) / c.raggio;
+    U.aEsp.value = 12 - 8.5 * THREE.MathUtils.smoothstep(q, 0.0005, 0.012);   // da terra il cielo è luminoso, dallo spazio domina il suolo
+    U.aC.value.copy(centro).applyMatrix4(camera.matrixWorldInverse);
+    U.aSole.value.copy(stella).sub(centro).normalize().transformDirection(camera.matrixWorldInverse);
+    U.aLuce.value.copy(luce);
+  }
+  if (c.nuvoleMesh){
+    const m = c.nuvoleMesh.material.uniforms;
+    m.giro.value = (m.giro.value + dt * (c.velNuvole || 0.00002)) % 1;
+    if (c.mesh && c.mesh.material.uniforms && c.mesh.material.uniforms.nuvGiro) c.mesh.material.uniforms.nuvGiro.value = m.giro.value;
+    const quota = camera.position.distanceTo(centro) - c.raggio;
+    m.dettaglio.value = quota < c.raggio * 0.15 ? c.raggio / 18000 : 0;   // da vicino le nuvole hanno i bordi fini
+    latiNuvole(c.nuvoleMesh, quota < c.raggio * 0.5 ? 192 : 128);         // da vicino più lati (le nuvole restano più vicine alla loro quota)
+  }
+  if (c.anelloMesh){
+    const u = c.anelloMesh.material.uniforms;
+    u.pC.value.copy(centro).applyMatrix4(camera.matrixWorldInverse); u.rP.value = c.raggio;
+    u.anN.value.set(0, 1, 0).applyQuaternion(c.mesh.quaternion).transformDirection(camera.matrixWorldInverse);
+    const mu = c.mesh.material.uniforms;
+    if (mu && mu.anOn){ mu.anOn.value = 1; mu.pC.value.copy(u.pC.value); mu.rP.value = c.raggio; mu.anN.value.copy(u.anN.value); }
+  }
+}
+let ultimaAria = 0;
+function aggiornaAria(){
+  const ora = performance.now(), dt = ultimaAria ? Math.min(0.05, (ora - ultimaAria) / 1000) : 0; ultimaAria = ora;
+  ariaQ.value = [1, 0.75, 0.55, 0.4][QUALITA.livello] || 1;
+  const sw = posStella(), st = STELLA;
+  // la luce della stella: il suo colore (un po' verso il bianco), più debole lontano dal sistema
+  if (sistema && st){
+    _aCol.setRGB(st.col[0], st.col[1], st.col[2]).lerp(BIANCO, 0.45);
+    const z = zonaSistema(st), fuori = THREE.MathUtils.smoothstep(pos.distanceTo(sw), z, 3 * z);
+    _aS.set(_aCol.r, _aCol.g, _aCol.b).multiplyScalar((1 - 0.85 * fuori) * (st.buco ? 0.4 : 1));
+  } else _aS.set(1, 1, 1);
+  if (!sistema){
+    aggiornaAriaCorpo(TERRA, _aV.set(0, 0, 0), sw, _aS, dt);
+    for (const c of CORPI){
+      if (c.terra) continue;
+      if (c.nuvoleDopo && c.nuvole === undefined && c.mesh && raggioPixel(c.w, c.raggio) > 10) creaNuvole(c);
+      if (c.ariaU || c.nuvoleMesh || c.anelloMesh) aggiornaAriaCorpo(c, c.w, sw, _aS, dt);
+    }
+  } else for (const c of corpiAria) if (c.attivo && c.mesh) aggiornaAriaCorpo(c, c.w, sw, _aS, dt);
+  // le nuvole della Terra (girano già da sole: la loro ombra sul suolo le segue); da vicino con i bordi fini
+  uTerra.nuvGiro.value = (nuvole.rotation.y / (2 * Math.PI)) % 1;
+  uTerra.luciK.value = 1.1 * THREE.MathUtils.smoothstep(camera.position.length() - R, 6000, 40000);   // da terra non si vedono
+  matNuvole.uniforms.dettaglio.value = !sistema && camera.position.length() - R < 1.5e6 ? R / 18000 : 0;
+  // il terreno vicino dei pianeti: aria del corpo su cui sei, luci delle città solo dall'alto
+  const ms = matSuolo.uniforms, c = suoloDi;
+  if (c){
+    if (ms.aC !== (c.ariaU ? c.ariaU.aC : null)) collegaAria(matSuolo, c.ariaU || null);
+    ms.pC.value.copy(c.w).applyMatrix4(camera.matrixWorldInverse);
+    const mu = c.mesh && c.mesh.material.uniforms;
+    if (mu){
+      ms.rilievo.value = mu.rilievo ? mu.rilievo.value : TEX_NERA;
+      ms.tipoB.value = mu.tipoB ? mu.tipoB.value : 0; ms.lommel.value = mu.lommel ? mu.lommel.value : 0;
+      const quota = camera.position.distanceTo(c.w) - c.raggio;
+      ms.luciK.value = (mu.luciK ? mu.luciK.value : 0) * THREE.MathUtils.smoothstep(quota, 6000, 40000);
+      ms.nuvOn.value = mu.nuvOn ? mu.nuvOn.value : 0; ms.nuvGiro.value = mu.nuvGiro ? mu.nuvGiro.value : 0;
+      if (mu.nuvMappa) ms.nuvMappa.value = mu.nuvMappa.value;
+    }
+  }
+}
+// ---------- nuvole dei pianeti con l'aria ----------
+// le facce della sfera sono piatte: in mezzo scendono (sui pianeti grandi anche di 7 km con 128 lati) e il suolo vicino
+// le bucava a griglia (buchi tondi visti scendendo). Si alza il raggio di quanto scendono: così non sono mai sotto la loro quota
+function latiNuvole(m, n){
+  if (m.userData.n === n) return;
+  m.userData.n = n; m.geometry = sfera(n);
+  m.scale.setScalar(m.userData.k / Math.cos(2 * Math.PI / (n * Math.SQRT2)));
+}
+function creaNuvoleCorpo(c, tex, quotaM, colore, modo, vel, densita){
+  const m = new THREE.Mesh(sfera(128), materialeNuvole(tex, c.ariaU, colore, modo));
+  m.userData.k = 1 + quotaM / c.raggio; m.userData.n = 0; latiNuvole(m, 128);
+  m.renderOrder = 2; m.material.uniforms.rN.value = 1 + quotaM / c.raggio;
+  m.material.uniforms.conAria.value = c.ariaU ? 1 : 0;
+  if (densita !== undefined) m.material.uniforms.densita.value = densita;
+  c.mesh.add(m); c.nuvoleMesh = m; c.velNuvole = vel; c.nuvole = m;
+  const u = c.mesh.material.uniforms;
+  if (u.nuvMappa && !modo){ u.nuvMappa.value = tex; u.nuvOn.value = 1; }   // la loro ombra sul suolo
+  return m;
+}
+// immagine delle nuvole di un pianeta (sempre uguale per lo stesso pianeta): vortici, fasce come sulla Terra
+// (più nuvole all'equatore e alle medie latitudini, meno sui deserti tropicali), su Marte il "cappuccio" ai poli
+function texturaNuvole(c, tipo, cop){
+  const W = 512, H = 256, N = W * H, D = direzioniTex(W, H), rnd = generatore(hashStr(c.nome + '|nuvole')); rnd();
+  const fbm = rumoreDi(hashStr(c.nome + '|nuvole2')), val = new Float32Array(N);
+  const fasce = tipo === 'oceano' ? 1 : 0.35, f = 2.2 + rnd() * 1.5, vort = 0.8 + rnd() * 1.4;
+  for (let i = 0; i < N; i++){
+    const x = D[i * 3], y = D[i * 3 + 1], z = D[i * 3 + 2], lat = Math.abs(y);
+    const wx = fbm(x * 1.7 + 3.1, y * 1.7, z * 1.7, 3) - 0.5, wz = fbm(x * 1.7, y * 1.7 + 8.3, z * 1.7, 3) - 0.5;
+    let n = fbm(x * f + wx * vort, y * f * 1.8 + (wx + wz) * 0.7, z * f + wz * vort, 5);
+    n += fasce * (0.05 * Math.exp(-((lat / 0.12) ** 2)) - 0.06 * Math.exp(-(((lat - 0.42) / 0.12) ** 2)) + 0.045 * Math.exp(-(((lat - 0.72) / 0.15) ** 2)));
+    if (tipo === 'marte') n += 0.2 * THREE.MathUtils.smoothstep(lat, 0.82, 0.97);
+    val[i] = n;
+  }
+  const camp = []; for (let i = 0; i < N; i += 61) camp.push(val[i]); camp.sort((a, b) => a - b);
+  const q = fr => camp[Math.max(0, Math.min(camp.length - 1, Math.floor(fr * camp.length)))];
+  const lo = q(1 - cop - 0.07), hi = q(Math.min(0.995, 1 - cop + 0.08));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'), img = g.createImageData(W, H), px = img.data;
+  for (let i = 0; i < N; i++){
+    const v = Math.round(THREE.MathUtils.smoothstep(val[i], lo, hi) * 255);
+    px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v; px[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+function creaNuvole(c){   // la prima volta che il pianeta si vede bene (una sola immagine nuova per fotogramma)
+  c.nuvole = null;
+  if (!c.mesh || !c.ariaU) return;
+  const rnd = generatore(hashStr(c.nome + '|tipo nuvole')); rnd();
+  const tipo = c.nome === 'Marte' && !c.suaStella ? 'marte' : c.tipo, k = Math.sqrt(9.81 / (c.gravita || 9.81));
+  let cop, quota, col = 0xffffff, vel = 0.0005 + rnd() * 0.0006;
+  if (tipo === 'oceano'){ cop = 0.3 + rnd() * 0.35; quota = 8000 * k; }
+  else if (tipo === 'lava'){ cop = 0.3 + rnd() * 0.35; quota = 15000 * k; col = 0x8a8070; }
+  else if (tipo === 'deserto'){ cop = 0.08 + rnd() * 0.18; quota = 10000 * k; col = new THREE.Color(c.atmosfera[0], c.atmosfera[1], c.atmosfera[2]).lerp(BIANCO, 0.6).getHex(); }
+  else if (tipo === 'roccioso'){ cop = 0.1 + rnd() * 0.2; quota = 8000 * k; }
+  else if (tipo === 'marte'){ cop = 0.07; quota = 25000; vel = 0.0003; }
+  else return;   // i giganti sono già fatti di nuvole
+  creaNuvoleCorpo(c, texturaNuvole(c, tipo, cop), Math.min(quota, 0.02 * c.raggio), col, 0, vel, tipo === 'marte' ? 0.55 : 0.95).material.uniforms.warpK.value = 1;
+}
+// (24 dic) dove sta la stella del sistema vista dalla telecamera: la usano pianeti, nuvole e anelli per la luce
+const uSoleV = {value: new THREE.Vector3()};
+// valori in più per la Terra (luci delle città, ombra delle nuvole): li usa conDettaglio
+const uTerra = {luciTerra: {value: TEX_NERA}, nuvTex: {value: TEX_NERA}, nuvGiro: {value: 0}, luciK: {value: 1.7}};
+
 // ---------- Terra ----------
 // La Terra è fatta di due parti:
 // - il "globo": una sfera semplice, un po' più bassa, che si vede da lontano;
@@ -270,14 +774,33 @@ const texDettaglio = (function(){
 })();
 function conDettaglio(sh){
   sh.uniforms.dettaglio = {value: texDettaglio};
+  Object.assign(sh.uniforms, ariaTerraU, uTerra);   // (24 dic) aria, luci delle città e ombra delle nuvole
   sh.vertexShader = 'attribute vec2 dett;\nvarying vec2 vDett;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vDett = dett;');
-  sh.fragmentShader = 'uniform sampler2D dettaglio;\nvarying vec2 vDett;\n' + sh.fragmentShader.replace('#include <map_fragment>',
+  sh.fragmentShader = 'uniform sampler2D dettaglio;\nvarying vec2 vDett;\nuniform sampler2D luciTerra; uniform sampler2D nuvTex; uniform float nuvGiro; uniform float luciK;\n' + GLSL_ARIA + GLSL_RUMORE
+    + sh.fragmentShader.replace('#include <map_fragment>',
     `#include <map_fragment>
      #ifdef USE_MAP
      float d1 = texture2D(dettaglio, vDett).r;
      float d2 = texture2D(dettaglio, vDett * 0.1).g;
-     diffuseColor.rgb *= (0.75 + d1 * 0.5) * (0.8 + d2 * 0.4);
-     #endif`);
+     diffuseColor.rgb *= mix(1.0, (0.75 + d1 * 0.5) * (0.8 + d2 * 0.4), 1.0 - smoothstep(4e4, 4e5, length(vViewPosition)));   // da lontano niente trama
+     float ombraNuv = 1.0 - 0.5 * texture2D(nuvTex, vec2(vUv.x - nuvGiro, vUv.y)).r;   // ombra delle nuvole (solo sulla luce del sole)
+     #else
+     float ombraNuv = 1.0;
+     #endif`).replace('#include <emissivemap_fragment>',
+    `#include <emissivemap_fragment>
+     float nlTerra = dot(geometryNormal, aSole);
+     #ifdef USE_MAP
+     vec3 qL = vec3(vUv * vec2(8192.0, 4096.0), 0.5);
+     float paesi = 0.25 + 1.6 * pow(rNoise(qL) * 0.6 + rNoise(qL * 2.7 + 3.1) * 0.4, 2.2);   // tante luci piccole, non macchie
+     totalEmissiveRadiance += texture2D(luciTerra, vUv).r * paesi * (1.0 - smoothstep(-0.12, 0.04, nlTerra)) * luciK * vec3(1.0, 0.74, 0.42);   // luci delle città di notte
+     #endif`).replace('#include <lights_fragment_end>',
+    `#include <lights_fragment_end>
+     reflectedLight.indirectDiffuse *= mix(0.22, 1.0, smoothstep(-0.2, 0.15, nlTerra));   // di notte il suolo è buio
+     vec3 luceTerra = aLuceOcchio(nlTerra) * ombraNuv;                                   // al tramonto la luce è arancione
+     reflectedLight.directDiffuse *= luceTerra; reflectedLight.directSpecular *= luceTerra;`).replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
+    `vec3 dentroT, trT, oT = -aC / aR, dT = normalize(-vViewPosition);
+     aAria(oT, dT, min(length(vViewPosition) / aR, aSuolo(oT, dT)), 6.0, dentroT, trT);   // foschia dell'aria (fino al suolo vero: le facce della sfera sono più basse)
+     gl_FragColor = vec4( aFoschia(outgoingLight, dentroT, trT), diffuseColor.a );`);
 }
 matTerra.onBeforeCompile = conDettaglio;
 matGlobo.onBeforeCompile = conDettaglio;
@@ -346,16 +869,15 @@ function ricentraVicino(su){
 }
 
 // nuvole
-const matNuvole = new THREE.MeshLambertMaterial({color:0xffffff, transparent:true, opacity:0.85, depthWrite:false, side:THREE.DoubleSide});
+const matNuvole = materialeNuvole(TEX_NERA, ariaTerraU, 0xffffff, 0); matNuvole.uniforms.rN.value = 1 + 6000 / R;   // (24 dic) giorno, notte e tramonto anche sulle nuvole
+matNuvole.uniforms.conAria.value = 1; matNuvole.uniforms.densita.value = 0.92;
 const nuvole = new THREE.Mesh(new THREE.SphereGeometry(R + 6000, 256, 128), matNuvole);
+nuvole.renderOrder = 2;   // sopra il cielo
 scene.add(nuvole);
 
-// alone azzurro dell'atmosfera (si vede dallo spazio)
-const atmosfera = new THREE.Mesh(new THREE.SphereGeometry(R * 1.05, 96, 48), new THREE.ShaderMaterial({
-  vertexShader: '#include <common>\n#include <logdepthbuf_pars_vertex>\nvarying vec3 vN; varying vec3 vP; void main(){ vN = normalize(normalMatrix * normal); vec4 p = modelViewMatrix * vec4(position,1.0); vP = p.xyz; gl_Position = projectionMatrix * p;\n#include <logdepthbuf_vertex>\n}',
-  fragmentShader: 'varying vec3 vN; varying vec3 vP;\n#include <logdepthbuf_pars_fragment>\nvoid main(){\n#include <logdepthbuf_fragment>\n float f = dot(normalize(-vP), vN); float i = pow(clamp(1.0 + f * 1.1, 0.0, 1.0), 3.0) * 0.9; gl_FragColor = vec4(0.35, 0.6, 1.0, 1.0) * i; }',
-  side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false
-}));
+// l'aria della Terra (24 dic): dallo spazio il bagliore azzurro sul bordo, da terra il cielo (azzurro di giorno, arancione al tramonto)
+const atmosfera = new THREE.Mesh(new THREE.SphereGeometry(R * ariaTerraU.aTop.value, 128, 64), materialeAria(ariaTerraU));
+atmosfera.renderOrder = 1;
 scene.add(atmosfera);
 
 // ---------- Sistema solare ----------
@@ -572,25 +1094,75 @@ function aggiornaSistema(){
   dopoSistema();   // galassia: giro del mondo, corpi fuori dal Sistema solare, stelle vicine
 }
 
-// materiale dei pianeti: illuminati dal Sole vero (la luce arriva da dove sta il Sole)
-const uSoleV = {value: new THREE.Vector3()};
+// materiale dei pianeti e delle lune (24 dic): luce vera della stella (sui corpi senza aria come sulla Luna: il disco pieno
+// sembra piatto), rilievo con le ombre (dall'immagine delle altezze), di notte luci delle città e lava accesa, il mare che
+// luccica, l'ombra delle nuvole e degli anelli, la foschia dell'aria e il tramonto arancione sul bordo tra giorno e notte
 function materialeCorpo(tex){
   return new THREE.ShaderMaterial({
-    uniforms: {mappa: {value: tex}, soleV: uSoleV},
+    uniforms: Object.assign({mappa: {value: tex}, soleV: uSoleV, rilievo: {value: TEX_NERA}, bumpK: {value: 0}, texel: {value: new THREE.Vector2(1 / 512, 1 / 256)},
+      pendenze: {value: TEX_GRIGIA}, warpK: {value: 0},
+      luciK: {value: 0}, tipoB: {value: 0}, lommel: {value: 0}, conAria: {value: 0}, buco: {value: new THREE.Vector4(0, 1, 0, 2)},
+      nuvMappa: {value: TEX_NERA}, nuvOn: {value: 0}, nuvGiro: {value: 0},
+      anOn: {value: 0}, anN: {value: new THREE.Vector3(0, 1, 0)}, anR: {value: new THREE.Vector2(1.2, 2.3)}, anMappa: {value: TEX_NERA},
+      pC: {value: new THREE.Vector3()}, rP: {value: 1}}, uniformAriaVuota()),
     vertexShader: `#include <common>
       #include <logdepthbuf_pars_vertex>
-      varying vec3 vN; varying vec3 vP; varying vec2 vUv;
-      void main(){ vUv = uv; vN = normalize(normalMatrix * normal); vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p;
-      #include <logdepthbuf_vertex>
+      varying vec3 vN; varying vec3 vP; varying vec2 vUv; varying vec3 vO; varying vec3 vT; varying vec3 vB;
+      void main(){
+        vUv = uv; vO = position; vN = normalize(normalMatrix * normal);
+        vec3 t = vec3(position.z, 0.0, -position.x); float lt = length(t);
+        t = lt > 1e-6 ? t / lt : vec3(1.0, 0.0, 0.0);
+        vT = normalize(normalMatrix * t); vB = normalize(normalMatrix * cross(normalize(position), t));
+        vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p;
+        #include <logdepthbuf_vertex>
       }`,
-    fragmentShader: `uniform sampler2D mappa; uniform vec3 soleV;
-      varying vec3 vN; varying vec3 vP; varying vec2 vUv;
+    fragmentShader: GLSL_ARIA + GLSL_RUMORE + `uniform sampler2D mappa; uniform vec3 soleV; uniform sampler2D rilievo; uniform float bumpK; uniform vec2 texel;
+      uniform sampler2D pendenze; uniform float warpK;
+      uniform float luciK; uniform float tipoB; uniform float lommel; uniform float conAria; uniform vec4 buco;
+      uniform sampler2D nuvMappa; uniform float nuvOn; uniform float nuvGiro;
+      uniform float anOn; uniform vec3 anN; uniform vec2 anR; uniform sampler2D anMappa; uniform vec3 pC; uniform float rP;
+      varying vec3 vN; varying vec3 vP; varying vec2 vUv; varying vec3 vO; varying vec3 vT; varying vec3 vB;
       #include <logdepthbuf_pars_fragment>
       void main(){
         #include <logdepthbuf_fragment>
-        vec3 c = texture2D(mappa, vUv).rgb;
-        float l = max(dot(normalize(vN), normalize(soleV - vP)), 0.0);
-        gl_FragColor = vec4(c * (0.035 + 1.1 * l), 1.0);
+        if (buco.w < 1.5 && dot(normalize(vO), buco.xyz) > buco.w) discard;   // lì c'è il terreno vicino, più preciso
+        vec2 uv = vUv; float grana = 1.0;
+        if (warpK > 0.0){   // (24 dic) immagine generata vista da vicino: coste e macchie un po' mosse, così non si vedono i quadretti dei pixel
+          vec3 q = normalize(vO) * 150.0;
+          vec2 w = vec2(rNoise(q) + 0.5 * rNoise(q * 2.2 + 7.1), rNoise(q + 19.7) + 0.5 * rNoise(q * 2.2 + 3.3)) / 1.5 - 0.5;
+          uv += w * texel * 2.2 * warpK;
+          grana = 0.93 + 0.14 * rNoise(q * 4.1);
+        }
+        vec3 col = texture2D(mappa, uv).rgb * grana;
+        vec3 Ng = normalize(vN), N = Ng, L = normalize(soleV - vP), V = normalize(-vP);
+        vec4 ril = texture2D(rilievo, uv);
+        if (bumpK > 0.0){   // rilievo: le pendenze (est-ovest e nord-sud) già calcolate per ogni pixel, lisce anche da vicino
+          vec2 g = (texture2D(pendenze, uv).rg - 0.50196) * 0.4;
+          float st = max(sin(3.14159265 * vUv.y), 0.05);
+          N = normalize(Ng - normalize(vT) * (g.x * bumpK / (12.566371 * texel.x * st)) - normalize(vB) * (g.y * bumpK / (6.2831853 * texel.y)));
+        }
+        float nlG = dot(Ng, L), mu0 = max(dot(N, L), 0.0), mu = max(dot(N, V), 0.0);
+        float diff = mix(mu0, 2.0 * mu0 / (mu0 + mu + 1e-3), lommel) * smoothstep(-0.25, 0.0, nlG);
+        if (nuvOn > 0.5) diff *= 1.0 - 0.5 * texture2D(nuvMappa, vec2(vUv.x - nuvGiro, vUv.y)).r;   // ombra delle nuvole
+        if (anOn > 0.5){   // ombra degli anelli: il raggio verso la stella attraversa gli anelli?
+          float den = dot(L, anN);
+          if (abs(den) > 1e-4){
+            float t = dot(pC - vP, anN) / den;
+            if (t > 0.0){
+              float r = length(vP + L * t - pC) / rP;
+              if (r > anR.x && r < anR.y) diff *= 1.0 - 0.9 * texture2D(anMappa, vec2((r - anR.x) / (anR.y - anR.x), 0.5)).a;
+            }
+          }
+        }
+        vec3 luce = vec3(1.0), amb = vec3(0.03);
+        if (conAria > 0.5){ luce = aLuceOcchio(nlG); amb += normalize(aBeta + aMie + 1e-6) * 0.07 * smoothstep(-0.25, 0.25, nlG); }
+        vec3 c = col * (amb + 1.1 * diff * luce);
+        float notte = 1.0 - smoothstep(-0.1, 0.06, nlG);
+        c += ril.g * luciK * notte * vec3(1.0, 0.72, 0.4);                                              // luci delle città
+        if (tipoB > 1.5) c += ril.b * ril.b * vec3(1.0, 0.36, 0.08) * (0.3 + 0.9 * notte);              // lava accesa
+        else if (tipoB > 0.5 && nlG > 0.0) c += luce * ril.b * pow(max(dot(Ng, normalize(L + V)), 0.0), 90.0) * 0.6;   // il mare luccica
+        if (conAria > 0.5){ vec3 o = -aC / aR, d = normalize(vP), dentro, tr; aAria(o, d, min(length(vP) / aR, aSuolo(o, d)), 6.0, dentro, tr); c = aFoschia(c, dentro, tr); }
+        gl_FragColor = vec4(c, 1.0);
       }`
   });
 }
@@ -685,11 +1257,13 @@ function rumoreDi(seme){   // rumore liscio in 3D (sempre uguale per lo stesso s
     const y1 = x1 + v * (x2 - x1), y2 = x3 + v * (x4 - x3);
     return y1 + w * (y2 - y1);
   };
-  return (x, y, z, ott) => {
+  const fbm = (x, y, z, ott) => {
     let s = 0, a = 0.5, t = 0;
     for (let k = 0; k < ott; k++){ s += a * n(x, y, z); t += a; a *= 0.5; x = x * 2.03 + 17.1; y = y * 2.03 + 3.7; z = z * 2.03 + 9.3; }
     return s / t;
   };
+  fbm.n = n;   // il rumore semplice, per i rilievi del suolo (24 dic)
+  return fbm;
 }
 function texturaGenerata(c){
   const tipo = c.tipo, gas = tipo === 'gassoso' || tipo === 'ghiacciato', abitabile = tipo === 'oceano';
@@ -762,6 +1336,30 @@ function texturaGenerata(c){
       }
     }
   }
+  // vulcani (24 dic): coni larghi con la caldera in cima; sui pianeti di lava tanti e accesi, con fiumi di lava che brillano di notte
+  const P2 = generatore(hashStr('aspetto2 ' + tipo + ' ' + asp)); P2(); P2();   // (numeri nuovi: l'aspetto di prima non cambia)
+  const vr = generatore(hashStr(c.nome + '|vulcani'));
+  const nV = tipo === 'lava' ? 6 + Math.floor(P2() * 22) : tipo === 'ghiaccio' ? Math.floor(P2() * 3) : Math.floor(P2() * (abitabile ? 5 : 7));
+  const acceso = new Float32Array(N);   // quanto brilla la lava in ogni pixel
+  for (let k = 0; k < nV; k++){
+    const cz = 2 * vr() - 1, ca = vr() * 2 * Math.PI, sz = Math.sqrt(1 - cz * cz);
+    const vx = Math.cos(ca) * sz, vy = cz, vz = Math.sin(ca) * sz;
+    const rho = 0.025 + Math.pow(vr(), 2) * 0.09, hv = 0.45 + vr() * 1.2, cal = 0.09 + vr() * 0.1;
+    const vivo = tipo === 'lava' ? vr() < 0.75 : vr() < 0.12, nFiumi = 3 + Math.floor(vr() * 6), fase = vr() * 6.28;
+    let t1x = -vz, t1z = vx; const lt = Math.hypot(t1x, t1z) || 1; t1x /= lt; t1z /= lt;   // due direzioni attorno al vulcano
+    const t2x = vy * t1z, t2y = vz * t1x - vx * t1z, t2z = -vy * t1x;
+    perPixelVicino(W, H, D, vx, vy, vz, rho, (i, ang) => {
+      const d = ang / rho;
+      if (d >= 1) return;
+      Hs[i] += d < cal ? hv * Math.pow(1 - cal, 1.7) - hv * 0.3 * (1 - (d / cal) ** 2) : hv * Math.pow(1 - d, 1.7);
+      if (!vivo) return;
+      if (d < cal * 0.85){ acceso[i] = 1; return; }   // la caldera piena di lava
+      const a1 = D[i * 3] * t1x + D[i * 3 + 2] * t1z, a2 = D[i * 3] * t2x + D[i * 3 + 1] * t2y + D[i * 3 + 2] * t2z;
+      const sf = 0.5 + 0.5 * Math.sin(Math.atan2(a2, a1) * nFiumi + fase + (Q[i] - 0.5) * 7);
+      acceso[i] = Math.max(acceso[i], ss(0.9, 1, sf) * Math.pow(1 - d, 0.6) * 0.85);
+    });
+  }
+  const civilta = abitabile && P2() < 0.4;   // 4 pianeti abitabili su 10 hanno le luci delle città
   const campione = []; for (let i = 0; i < N; i += 97) campione.push(Hs[i]); campione.sort((a, b) => a - b);
   const quota = f => campione[Math.min(campione.length - 1, Math.floor(f * campione.length))];   // altezza sotto la quale sta la frazione f della superficie
   const hMax = campione[campione.length - 1];
@@ -789,6 +1387,8 @@ function texturaGenerata(c){
     P.polo = tipo === 'ghiaccio' || tipo === 'lava' ? 2 : rv() < 0.3 ? 0.88 + rv() * 0.09 : 2;
   }
   const rilievo = 1.2 + rv() * 1.5;
+  const cvR = document.createElement('canvas'); cvR.width = W; cvR.height = H;   // (24 dic) altezze, luci delle città, mare o lava accesa
+  const gR = cvR.getContext('2d'), imgR = gR.createImageData(W, H), pr = imgR.data;
   for (let y = 0, i = 0; y < H; y++){
     const yu = y > 0 ? -W : 0, yd = y < H - 1 ? W : 0;
     for (let x = 0; x < W; x++, i++){
@@ -809,23 +1409,77 @@ function texturaGenerata(c){
           if (temp < 0.3) v = mix(P.tundra, v, ss(0.1, 0.3, temp));
           col = mix(v, P.roccia, ss(0.35, 0.6, a));                    // montagne
           if (a > 0.55) col = mix(col, [240, 244, 250], ss(0.7 - temp * 0.2, 0.85 - temp * 0.2, a));   // neve sulle cime
+          if (civilta && temp > 0.2 && um > 0.33 && a < 0.4){   // città: a gruppi, di più vicino alle coste e in pianura
+            const cn = fbm(D[i * 3] * 33 + 7.7, D[i * 3 + 1] * 33, D[i * 3 + 2] * 33, 2) + (a < 0.06 ? 0.07 : 0) - a * 0.25;
+            pr[i * 4 + 1] = 255 * ss(0.55, 0.7, cn);
+          }
         }
+        if (a < 0) pr[i * 4 + 2] = 255;   // mare: luccica
       } else {
         col = h < P.liv ? mix(P.basso, P.medio, ss(P.liv - 0.25, P.liv, h)) : mix(P.medio, P.alto, ss(P.liv + 0.2, P.liv + 0.9, h));
         if (tipo === 'deserto'){ const du = Math.sin((D[i * 3] * 0.7 + D[i * 3 + 2]) * P.dune + q * 25) * 0.06 * (h < P.liv + 0.3 ? 1 : 0); col = [col[0] * (1 + du), col[1] * (1 + du), col[2] * (1 + du)]; }
-        if (tipo === 'lava'){ const l = 1 - Math.abs(2 * q - 1); if (l > P.quanta || h < P.laghi){ col = mix(P.lava, P.caldoLava, cl((l - P.quanta) * 8)); ombra = false; } }
+        if (tipo === 'lava'){ const l = 1 - Math.abs(2 * q - 1); if (l > P.quanta || h < P.laghi){ col = mix(P.lava, P.caldoLava, cl((l - P.quanta) * 8)); ombra = false; acceso[i] = Math.max(acceso[i], 0.75 + 0.25 * cl((l - P.quanta) * 8)); } }
         if (tipo === 'ghiaccio'){ const l = 1 - Math.abs(2 * q - 1); if (l > P.quanta) col = mix(col, P.crepe, ss(P.quanta, 1, l)); }
         if (lat > P.polo) col = mix(col, [236, 240, 246], ss(P.polo, P.polo + 0.05, lat));
       }
-      let s = 1;
-      if (ombra){ s = 1 + ((Hs[xl] - Hs[xr]) + (Hs[i + yu] - Hs[i + yd])) * rilievo * W / 512; s = s < 0.7 ? 0.7 : s > 1.25 ? 1.25 : s; }
+      let s = 1;   // (le ombre vere ora le fa il rilievo: qui solo un po' di chiaroscuro)
+      if (ombra){ s = 1 + ((Hs[xl] - Hs[xr]) + (Hs[i + yu] - Hs[i + yd])) * rilievo * 0.35 * W / 512; s = s < 0.86 ? 0.86 : s > 1.14 ? 1.14 : s; }
+      if (acceso[i] > 0){ const k = acceso[i]; col = mix(col, mix(P.lava || [255, 90, 20], P.caldoLava || [255, 190, 80], k * 0.6), k * 0.85); if (!abitabile) pr[i * 4 + 2] = 255 * k; }
       px[i * 4] = col[0] * s; px[i * 4 + 1] = col[1] * s; px[i * 4 + 2] = col[2] * s; px[i * 4 + 3] = 255;
     }
   }
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(cv); t.wrapS = THREE.RepeatWrapping; t.userData = {aspetto: asp};
   c.aspetto = asp;
+  // (24 dic) altezze vere del suolo (metri): servono al rilievo con le ombre visto dall'alto e al suolo dove cammini
+  const piatto = abitabile ? P.mare : tipo === 'lava' ? P.laghi : -Infinity, rif = isFinite(piatto) ? piatto : quota(0.5);
+  const Am = Math.min(2600 * Math.sqrt(9.81 / (c.gravita || 9.81)), 0.006 * c.raggio);   // metri per ogni unità di altezza dell'immagine
+  let hLo = Infinity, hHi = -Infinity;
+  const alt = new Int16Array(N), acq = isFinite(piatto) ? new Uint8Array(N) : null;
+  for (let i = 0; i < N; i++){
+    if (acq && Hs[i] < piatto) acq[i] = 255;
+    const hg = (Math.max(Hs[i], piatto) - rif) * Am;
+    alt[i] = Math.max(-32000, Math.min(32000, Math.round(hg)));
+    if (alt[i] < hLo) hLo = alt[i]; if (alt[i] > hHi) hHi = alt[i];
+  }
+  const span = Math.max(1, hHi - hLo);
+  for (let i = 0; i < N; i++){ pr[i * 4] = (alt[i] - hLo) / span * 255; pr[i * 4 + 3] = 255; }
+  gR.putImageData(imgR, 0, 0);
+  // (24 dic) pendenze già calcolate (est-ovest, nord-sud): da vicino il rilievo resta liscio, senza faccette a quadretti
+  const cvP = document.createElement('canvas'); cvP.width = W; cvP.height = H;
+  const gP = cvP.getContext('2d'), imgP = gP.createImageData(W, H), pp = imgP.data, kP = 2.5 * 255 / span;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){
+    const i = y * W + x, gE = (alt[y * W + (x + 1) % W] - alt[y * W + (x + W - 1) % W]) * kP, gN = (alt[Math.max(0, y - 1) * W + x] - alt[Math.min(H - 1, y + 1) * W + x]) * kP;
+    pp[i * 4] = 128 + Math.max(-127, Math.min(127, gE)); pp[i * 4 + 1] = 128 + Math.max(-127, Math.min(127, gN)); pp[i * 4 + 2] = 128; pp[i * 4 + 3] = 255;
+  }
+  gP.putImageData(imgP, 0, 0);
+  const tP = new THREE.CanvasTexture(cvP); tP.wrapS = THREE.RepeatWrapping;
+  const tR = new THREE.CanvasTexture(cvR); tR.wrapS = THREE.RepeatWrapping;
+  c.altezze = alt; c.altW = W; c.altH = H; c.acqua = acq;
+  t.userData.rilievo = tR; t.userData.pendenze = tP;
+  t.userData.bumpK = span / c.raggio * 6;   // pendenze un po' esagerate, così dallo spazio si vedono montagne e crateri
+  t.userData.luciK = civilta ? 1.5 : 0;
+  t.userData.tipoB = tipo === 'lava' || nV > 0 ? (abitabile ? 1 : 2) : abitabile ? 1 : 0;
   return t;
+}
+// per ogni pixel di un'immagine del pianeta entro l'angolo est dal punto (cx, cy, cz): fn(indice, angolo)
+function perPixelVicino(W, H, D, cx, cy, cz, est, fn){
+  const th = Math.acos(Math.max(-1, Math.min(1, cy))), y0 = Math.max(0, Math.floor((th - est) / Math.PI * H)), y1 = Math.min(H - 1, Math.ceil((th + est) / Math.PI * H));
+  const cosE = Math.cos(est);
+  for (let y = y0; y <= y1; y++){
+    const st = Math.sin((y + 0.5) / H * Math.PI);
+    let x0 = 0, x1 = W - 1;
+    if (th - est > 0 && th + est < Math.PI && st > Math.sin(est) * 1.05){
+      const u = Math.atan2(cz, -cx), du = Math.asin(Math.min(1, Math.sin(est) / st));
+      x0 = Math.floor((u - du) / (2 * Math.PI) * W) - 1; x1 = Math.ceil((u + du) / (2 * Math.PI) * W) + 1;
+      if (x1 - x0 >= W){ x0 = 0; x1 = W - 1; }
+    }
+    for (let xx = x0; xx <= x1; xx++){
+      const x = ((xx % W) + W) % W, i = y * W + x;
+      const dt = D[i * 3] * cx + D[i * 3 + 1] * cy + D[i * 3 + 2] * cz;
+      if (dt >= cosE) fn(i, Math.acos(Math.min(1, dt)));
+    }
+  }
 }
 const sfere = {};
 function sfera(n){ return sfere[n] || (sfere[n] = new THREE.SphereGeometry(1, n, n / 2)); }
@@ -833,7 +1487,7 @@ const matLuna = materialeCorpo(null);
 CORPI.forEach((c, i) => {
   if (c.terra) return;
   let mat;
-  if (c.sole) mat = new THREE.MeshBasicMaterial({color:0xfff4d0});
+  if (c.sole) mat = materialeStella(0xfff4d0, 1);   // (24 dic) bordo più scuro e granuli, come il Sole vero
   else if (c.foto) mat = matLuna;
   else mat = materialeCorpo(texturaCorpo(c, i + 1));
   const seg = c.sole || c.r > 3 ? 192 : c.foto ? 256 : c.r > 0.2 ? 96 : 48;
@@ -885,11 +1539,32 @@ CORPI.forEach((c, i) => {
       a *= 0.85 + rnd() * 0.3; l += (rnd() - 0.5) * 26;
       x.fillStyle = `rgba(${l * tinta[0] | 0},${l * tinta[1] | 0},${l * tinta[2] | 0},${Math.min(1, a).toFixed(3)})`; x.fillRect(k, 0, 1, 4);
     }
-    // gli anelli tenui (polvere) aggiungono solo un po' di luce: non scuriscono quello che c'è dietro
-    const anello = new THREE.Mesh(g, new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv), transparent:true, side:THREE.DoubleSide, depthWrite:false, blending: c.anelliTenui ? THREE.AdditiveBlending : THREE.NormalBlending}));
-    c.mesh.add(anello);
+    const texA = new THREE.CanvasTexture(cv);
+    if (c.anelliTenui){   // gli anelli tenui (polvere) aggiungono solo un po' di luce: non scuriscono quello che c'è dietro
+      const anello = new THREE.Mesh(g, new THREE.MeshBasicMaterial({map: texA, transparent:true, side:THREE.DoubleSide, depthWrite:false, blending: THREE.AdditiveBlending}));
+      c.mesh.add(anello);
+    } else {
+      const anello = new THREE.Mesh(g, materialeAnello(texA));   // (24 dic) illuminati dal Sole, con l'ombra di Saturno
+      anello.renderOrder = 3;
+      c.mesh.add(anello); c.anelloMesh = anello;
+      const um = c.mesh.material.uniforms; um.anMappa.value = texA; um.anR.value.set(i0, i1);   // e la loro ombra su Saturno
+    }
   }
 });
+// (24 dic) aria, nuvole e luce dei corpi veri del Sistema solare
+for (const c of CORPI){
+  if (c.terra || c.sole || !c.mesh) continue;
+  const u = c.mesh.material.uniforms, d = datiAria(c);
+  if (d){
+    c.ariaU = uniformAria(c.raggio, d);
+    const a = new THREE.Mesh(sfera(96), materialeAria(c.ariaU)); a.scale.setScalar(c.ariaU.aTop.value); a.renderOrder = 1;
+    c.mesh.add(a);
+    collegaAria(c.mesh.material, c.ariaU);
+  } else u.lommel.value = 0.6;   // senza aria: la luce come sulla Luna
+}
+TERRA.ariaU = ariaTerraU;
+creaNuvoleCorpo(corpoDi.Venere, TEX_NERA, 65000, 0xffffff, 1, 0.0011, 0.97);   // Venere: nuvole fitte che girano in fretta
+corpoDi.Marte.nuvoleDopo = true;                                                // Marte: poche nuvole sottili (si disegnano quando lo vedi)
 // orbite: cerchi sottili attorno al Sole (pianeti) e attorno ai pianeti (lune)
 const orbite = new THREE.Group();
 scene.add(orbite);
@@ -1743,7 +2418,8 @@ function anelloDisegnato(interno, esterno, colore, seme, luce){   // anelli (o i
     x.fillRect(k, 0, 1, 2);
   }
   const tex = new THREE.CanvasTexture(cv);
-  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: luce ? THREE.AdditiveBlending : THREE.NormalBlending}));
+  const m = new THREE.Mesh(g, luce ? new THREE.MeshBasicMaterial({map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending})
+                                   : materialeAnello(tex));   // (24 dic) anelli con luce e ombre vere
   m.userData.via = [g, tex];
   return m;
 }
@@ -1754,8 +2430,21 @@ function creaCorpo(c){
   c.seme = hashStr(c.nome) % 100000 + 1; c.texVera = false; c.lodMax = undefined;
   c.mesh = new THREE.Mesh(sfera(c.r > 3 ? 192 : c.r > 0.2 ? 96 : 48), materialeCorpo(texturaSemplice(c.col[0])));
   c.mesh.scale.setScalar(c.raggio);
-  if (c.anelli) c.mesh.add(anelloDisegnato(1.25, 2.3, c.col[2] || c.col[0], c.seme + 5, false));
-  if (c.atmosfera){ const a = new THREE.Mesh(sfera(48), materialeAlone(c.atmosfera)); a.scale.setScalar(1.05); c.mesh.add(a); }
+  if (c.anelli){
+    const a = anelloDisegnato(1.25, 2.3, c.col[2] || c.col[0], c.seme + 5, false), u = c.mesh.material.uniforms;
+    a.renderOrder = 3; c.mesh.add(a); c.anelloMesh = a;
+    u.anMappa.value = a.material.uniforms.mappa.value; u.anR.value.set(1.25, 2.3);
+    corpiAria.add(c);
+  }
+  const da = datiAria(c);   // (24 dic) l'aria vera: cielo, bagliore ai bordi, tramonti, foschia
+  if (da){
+    c.ariaU = uniformAria(c.raggio, da);
+    const a = new THREE.Mesh(sfera(96), materialeAria(c.ariaU));
+    a.scale.setScalar(c.ariaU.aTop.value); a.renderOrder = 1; c.mesh.add(a);
+    collegaAria(c.mesh.material, c.ariaU);
+    corpiAria.add(c);
+  } else if (c.atterrabile) c.mesh.material.uniforms.lommel.value = 0.6;   // polvere senz'aria: luminosa fino al bordo, come la Luna
+  c.nuvole = undefined; c.nuvoleMesh = null;
   gruppoSistema.add(c.mesh);
   // l'orbita: un cerchio nel piano della galassia, attorno alla stella (o al pianeta, per le lune)
   const n = c.padreC ? 96 : 256, pa = new Float32Array(n * 3);
@@ -1770,8 +2459,9 @@ function corpoStella(st){   // la stella del sistema, come corpo (sfera luminosa
   const c = {nome: st.nome, stella: true, eStella: st, suaStella: st, raggio: st.raggio, r: st.raggio / R, col: [cssColore(st.col)],
              w: new THREE.Vector3(), wPrev: new THREE.Vector3(), q: new THREE.Quaternion(), zona: 50 * st.raggio, atterrabile: false,
              gravita: 274 * st.massa / Math.pow(st.raggio / RAGGIO_SOLE, 2), attivo: true};
-  // stelle rosse e arancioni col loro colore pieno (moltiplicato per 1,15 diventavano quasi bianche); le altre come prima
-  c.mesh = new THREE.Mesh(sfera(st.buco ? 96 : 192), new THREE.MeshBasicMaterial({color: st.buco ? 0x000000 : new THREE.Color(st.col[0], st.col[1], st.col[2]).multiplyScalar(st.col[1] < 0.75 ? 0.95 : 1.15)}));
+  // stelle rosse e arancioni col loro colore pieno (più chiare diventavano quasi bianche); (24 dic) bordo più scuro, granuli
+  c.mesh = new THREE.Mesh(sfera(st.buco ? 96 : 192), st.buco ? new THREE.MeshBasicMaterial({color: 0x000000})
+                                                         : materialeStella(new THREE.Color(st.col[0], st.col[1], st.col[2]).multiplyScalar(st.col[1] < 0.75 ? 0.75 : 0.95), hashStr(st.id || st.nome)));
   c.mesh.scale.setScalar(st.raggio);
   if (st.buco) c.mesh.add(anelloDisegnato(1.6, 9, '#ffb060', 7, true));
   gruppoSistema.add(c.mesh);
@@ -1809,10 +2499,17 @@ function liberaCorpo(c){
   if (typeof obiettivo !== 'undefined' && obiettivo === c) obiettivo = segnaleSu(c);
   if (suCorpo === c) suCorpo = null;
   if (suoloDi === c) staccaSuolo();
+  const condivisa = t => !t || t === TEX_NERA || t === TEX_BIANCA || t === TEX_GRIGIA || t === uTexSole.value;
   c.mesh.traverse(o => {
-    if (o.material){ if (o.material.uniforms && o.material.uniforms.mappa && o.material.uniforms.mappa.value) o.material.uniforms.mappa.value.dispose(); o.material.dispose(); }
+    if (o.material){
+      const u = o.material.uniforms;
+      if (u){ for (const k of ['mappa', 'rilievo', 'pendenze']) if (u[k] && !condivisa(u[k].value)) u[k].value.dispose(); }
+      o.material.dispose();
+    }
     if (o.userData.via) o.userData.via.forEach(x => x.dispose());
   });
+  corpiAria.delete(c);
+  c.altezze = null; c.acqua = null; c.ril = undefined; c.nuvoleMesh = null; c.anelloMesh = null; c.nuvole = undefined; c.ariaU = null;
   gruppoSistema.remove(c.mesh);
   if (c.orbita){ gruppoSistema.remove(c.orbita); c.orbita.geometry.dispose(); c.orbita.material.dispose(); c.orbita = null; }
   c.mesh = null; c.attivo = false; c.lodMax = undefined;
@@ -1831,6 +2528,11 @@ function texturaVera(c){   // l'immagine vera del pianeta (bande, crateri, macch
   const tex = c.suaStella && TIPI_ASPETTO.includes(c.tipo) ? texturaGenerata(c) : texturaCorpo(c, c.seme), u = c.mesh.material.uniforms.mappa;   // aspetto generato (24 dic)
   if (u.value) u.value.dispose();
   u.value = tex; c.texVera = true;
+  const mu = c.mesh.material.uniforms, ud = tex.userData || {};   // (24 dic) rilievo con le ombre, luci delle città, mare o lava
+  if (ud.rilievo){ mu.rilievo.value = ud.rilievo; mu.bumpK.value = ud.bumpK; mu.texel.value.set(1 / tex.image.width, 1 / tex.image.height); }
+  if (ud.pendenze) mu.pendenze.value = ud.pendenze;
+  if (c.suaStella){ mu.texel.value.set(1 / tex.image.width, 1 / tex.image.height); mu.warpK.value = 1; }   // immagine generata: da vicino coste e macchie mosse dal rumore
+  mu.luciK.value = ud.luciK || 0; mu.tipoB.value = ud.tipoB || 0;
   if (suoloDi === c) matSuolo.uniforms.mappa.value = tex;
 }
 // dove sta un pianeta rispetto alla sua stella (o una luna rispetto al suo pianeta): assi della galassia, metri
@@ -2059,7 +2761,10 @@ function urtaCorpi(a, b){
 // distanza dal centro del suolo che vedi sotto p: con il terreno vicino è la sfera vera, altrimenti la faccia
 // della sfera disegnata proprio sotto di te (raggioSuolo, niente "muro invisibile")
 function suoloSotto(c, p){
-  if (suoloDi === c) return c.raggio;
+  if (suoloDi === c && suoloA && suoloA.c === c){   // (24 dic) il terreno vicino con i rilievi: il triangolo disegnato proprio lì
+    _sD.copy(p).sub(c.w).applyQuaternion(_sQ.copy(qCorpo(c)).invert());
+    if (_sD.lengthSq() > 0){ const r = raggioPezzo(suoloA, _sD.normalize()); if (r !== null) return r; }
+  }
   return c.mesh && p.distanceTo(c.w) < c.raggio * 1.2 + 1000 ? raggioSuolo(c, p) : c.raggio;
 }
 function urta(c, a, b){
@@ -2145,23 +2850,28 @@ function camminaCorpo(dt){
   sinistra.crossVectors(su, rif);
   avanti.copy(rif).multiplyScalar(Math.cos(yawCam)).addScaledVector(sinistra, Math.sin(yawCam));
   destra.crossVectors(avanti, su);
-  const Rs = c.raggio;
-  let alt = pos.distanceTo(c.w) - Rs;
+  if (suoloDi !== c || !suoloA) ricentraSuolo();   // (24 dic) il terreno con i rilievi deve esserci prima di fare un passo
+  const g0 = suoloSotto(c, pos), r0 = pos.distanceTo(c.w);
+  let alt = r0 - g0;
   const av = (tasti.KeyW || autoAvanti ? 1 : 0) - (tasti.KeyS ? 1 : 0), la = (tasti.KeyD ? 1 : 0) - (tasti.KeyA ? 1 : 0);
   const inMoto = av !== 0 || la !== 0, corsa = tasti.ShiftLeft || tasti.ShiftRight;
   if (inMoto){
     tmp.copy(avanti).multiplyScalar(av).addScaledVector(destra, la).normalize();
-    pos.addScaledVector(tmp, (corsa ? VEL_CORSA : VEL_PASSO) * dt);
-    pos.sub(c.w).setLength(Rs + alt).add(c.w);
+    const passo = (corsa ? VEL_CORSA : VEL_PASSO) * dt;
+    pos.addScaledVector(tmp, passo);
+    const g1 = suoloSotto(c, pos);   // si sale e si scende seguendo il suolo; da un dirupo si cade
+    pos.sub(c.w).setLength(aTerra && g0 - g1 < passo * 1.2 ? g1 + alt : Math.max(r0, g1 + SUOLO_TERRA)).add(c.w);
     guarda.lerp(tmp, Math.min(1, dt * 10));
   }
   if (primaPersona) guarda.copy(avanti);
   su.copy(pos).sub(c.w).normalize();
+  const Rs = suoloSotto(c, pos);
+  alt = pos.distanceTo(c.w) - Rs;
   tangente(rif, su); tangente(guarda, su);
   // su e giù, con la gravità di questo corpo (sulla Luna si salta 6 volte più in alto)
   if (tasti.Space && aTerra){ velSu = SALTO; aTerra = false; }
   velSu = Math.max(-80 * (1 + Math.max(0, alt) / 500), velSu - (c.gravita || GRAVITA) * dt);
-  alt = Math.min(Rs * 3, alt + velSu * dt);
+  alt = Math.min(c.raggio * 3, alt + velSu * dt);
   if (alt <= SUOLO_TERRA){ alt = SUOLO_TERRA; velSu = 0; aTerra = true; }
   else aTerra = alt - SUOLO_TERRA < 0.02;
   pos.copy(su).multiplyScalar(Rs + alt).add(c.w);
@@ -2186,40 +2896,430 @@ function fuoriDaiCorpi(o){
   }
 }
 
-// --- il terreno vicino di pianeti e lune: come quello della Terra, anelli fitti attorno a te che seguono il corpo ---
-// (la sfera del corpo ha pochi lati: da vicino starebbe anche chilometri sotto i piedi). Solo terreno: niente alberi né costruzioni.
-const geoSuolo = new THREE.BufferGeometry();
-{ const n = 1 + ANELLI * SETTORI;
-  for (const [nome, k] of [['position', 3], ['normal', 3], ['uv', 2], ['dett', 2]]) geoSuolo.setAttribute(nome, new THREE.BufferAttribute(new Float32Array(n * k), k));
-  geoSuolo.setIndex(geoVicino.index); }
+// --- il terreno vicino di pianeti e lune (24 dic: rilievi veri, rocce disegnate, ombre delle montagne) ---
+// Anelli attorno a te, fitti vicino ai piedi (40 cm) e sempre più larghi fino all'orizzonte (oltre le montagne lontane):
+// ogni punto ha l'altezza vera del suolo (altezzaSuolo). Quando ti sposti se ne prepara uno nuovo, un pezzo per fotogramma,
+// mentre si usa quello di prima (così il gioco non si blocca). Ogni punto sa se una montagna gli copre la stella
+// (ombre lunghe al tramonto, crateri in ombra). Si cammina e si atterra sugli stessi triangoli che si vedono.
+// Solo terreno: niente alberi né costruzioni; le rocce piccole sono solo disegnate.
+const SE_S = 96, AN_S = 230, LIN_S = 15, Q_S = 1 + 2 * Math.PI / SE_S, LNQ_S = Math.log(Q_S), NV_S = 1 + AN_S * SE_S;
+const INDICE_S = (() => {
+  const idx = new Uint32Array((SE_S + (AN_S - 1) * SE_S * 2) * 3); let n = 0;
+  for (let j = 0; j < SE_S; j++){ idx[n++] = 0; idx[n++] = 1 + j; idx[n++] = 1 + (j + 1) % SE_S; }
+  for (let k = 1; k < AN_S; k++) for (let j = 0; j < SE_S; j++){
+    const a = 1 + (k - 1) * SE_S + j, b = 1 + (k - 1) * SE_S + (j + 1) % SE_S, cc = a + SE_S, d = b + SE_S;
+    idx[n++] = a; idx[n++] = cc; idx[n++] = b; idx[n++] = b; idx[n++] = cc; idx[n++] = d;
+  }
+  return new THREE.BufferAttribute(idx, 1);
+})();
+function pezzoSuolo(){   // uno dei due pezzi di terreno: uno si vede, l'altro si prepara
+  const g = new THREE.BufferGeometry();
+  for (const [nome, k] of [['position', 3], ['normal', 3], ['uv', 2], ['terra2', 2]]) g.setAttribute(nome, new THREE.BufferAttribute(new Float32Array(NV_S * k), k).setUsage(THREE.DynamicDrawUsage));
+  g.setIndex(INDICE_S);
+  return {geo: g, h: new Float64Array(NV_S), p: new Float64Array(NV_S * 3), C: new THREE.Vector3(), suL: new THREE.Vector3(), e1: new THREE.Vector3(), e2: new THREE.Vector3(),
+          sole: new THREE.Vector3(), offT: new THREE.Vector3(), offT2: new THREE.Vector3(), c: null, Rc: 1, raggio: 0, s0: 1, nAn: 0, hMax: 0, uC: 0};
+}
+const pezziSuolo = [pezzoSuolo(), pezzoSuolo()];
+// distanza dal centro del pezzo dell'anello k (i primi a passo fisso, poi ognuno più largo del 6,5%) e il contrario
+function distAnello(P, k){ return k <= LIN_S ? P.s0 * k : P.s0 * LIN_S * Math.exp((k - LIN_S) * LNQ_S); }
+function anelloDi(P, d){ return d <= P.s0 * LIN_S ? d / P.s0 : LIN_S + Math.log(d / (P.s0 * LIN_S)) / LNQ_S; }
+const PERIODO_T = 6144, PERIODO_T2 = 36000;   // ghiaia (3 m) e celle dei sassi (0,48, 2,4 e 8 m) dividono il primo; i crateri (2, 6 e 18 km) il secondo
+// rocce disegnate (solo immagini, niente oggetti). La ghiaia è un'immagine che si ripete (R = altezza del sassolino,
+// G = sua tinta, anche intorno così non c'è il bordo scuro, B = grana, A = rumore morbido); sassi e massi più grandi
+// li calcola la scheda video, uno per cella, ogni cella diversa (niente ripetizioni). I crateri piccoli sono un'altra
+// immagine (R = altezza, A = rumore morbido per le zone).
+let texRocce = null, texCrateri = null;
+function texDati(d, S){
+  const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true;
+  return t;
+}
+function rumoreTile(S, periodi, rnd){   // rumore morbido S x S che si ripete senza giunte, tra 0 e 1
+  const out = new Float32Array(S * S);
+  let amp = 1, tot = 0;
+  for (const p of periodi){
+    const L = new Float32Array(p * p); for (let i = 0; i < p * p; i++) L[i] = rnd();
+    const k = p / S;
+    for (let y = 0; y < S; y++){
+      const fy = y * k, y0 = Math.floor(fy), ty = fy - y0, sy = ty * ty * (3 - 2 * ty), ya = (y0 % p) * p, yb = ((y0 + 1) % p) * p;
+      for (let x = 0; x < S; x++){
+        const fx = x * k, x0 = Math.floor(fx), tx = fx - x0, sx = tx * tx * (3 - 2 * tx), xa = x0 % p, xb = (x0 + 1) % p;
+        out[y * S + x] += amp * ((L[ya + xa] * (1 - sx) + L[ya + xb] * sx) * (1 - sy) + (L[yb + xa] * (1 - sx) + L[yb + xb] * sx) * sy);
+      }
+    }
+    tot += amp; amp *= 0.5;
+  }
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < S * S; i++){ if (out[i] < lo) lo = out[i]; if (out[i] > hi) hi = out[i]; }
+  for (let i = 0; i < S * S; i++) out[i] = (out[i] - lo) / (hi - lo || 1);
+  return out;
+}
+function creaTexRocce(){   // ghiaia: sassolini di forme irregolari, tanti piccoli e pochi grandi
+  const S = 512, G = 16, cs = S / G, NC = G * G, rnd = generatore(424243);
+  const qx = new Float32Array(NC), qy = new Float32Array(NC), qr = new Float32Array(NC), qc = new Float32Array(NC), qa = new Float32Array(NC),
+        qe = new Float32Array(NC), qh = new Float32Array(NC), qf = new Float32Array(NC * 3);
+  for (let i = 0; i < NC; i++){
+    const u = rnd();
+    qr[i] = rnd() < 0.55 ? (0.09 + 0.27 * Math.pow(u, 2.2)) * cs : 0;
+    const m = qr[i] * 1.36;   // resta dentro la sua cella
+    qx[i] = m + (cs - 2 * m) * rnd(); qy[i] = m + (cs - 2 * m) * rnd();
+    qc[i] = rnd(); qa[i] = rnd() * Math.PI; qe[i] = 1 + rnd() * 0.7; qh[i] = 0.5 + 0.5 * rnd();
+    qf[i * 3] = rnd() * 6.283; qf[i * 3 + 1] = rnd() * 6.283; qf[i * 3 + 2] = rnd() * 6.283;
+  }
+  const gr = new Float32Array(S * S), gr2 = new Float32Array(S * S);
+  for (let i = 0; i < S * S; i++) gr[i] = rnd();
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++){   // grana un po' sfumata
+    let t = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) t += gr[((y + dy + S) % S) * S + ((x + dx + S) % S)];
+    gr2[y * S + x] = t / 9;
+  }
+  const liscio = rumoreTile(S, [4, 8, 16, 32], rnd), d = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++){
+    const cy = Math.floor(y / cs);
+    for (let x = 0; x < S; x++){
+      const cx = Math.floor(x / cs), n = cy * G + cx, i = y * S + x;
+      let h = 0;
+      if (qr[n]){
+        const dx = cx * cs + qx[n] - x - 0.5, dy = cy * cs + qy[n] - y - 0.5, ca = Math.cos(qa[n]), sa = Math.sin(qa[n]);
+        const u = dx * ca + dy * sa, v = (-dx * sa + dy * ca) * qe[n], th = Math.atan2(v, u);
+        const rr = qr[n] * (1 + 0.14 * Math.sin(2 * th + qf[n * 3]) + 0.09 * Math.sin(3 * th + qf[n * 3 + 1]) + 0.05 * Math.sin(5 * th + qf[n * 3 + 2]));
+        const t = Math.sqrt(u * u + v * v) / rr;
+        if (t < 1) h = qh[n] * Math.pow(1 - Math.pow(t, 2.5), 0.6) * (0.9 + 0.2 * gr2[i]);
+      }
+      d[i * 4] = Math.round(h * 255); d[i * 4 + 1] = Math.round(qc[n] * 255); d[i * 4 + 2] = Math.round(gr2[i] * 255); d[i * 4 + 3] = Math.round(liscio[i] * 255);
+    }
+  }
+  return texDati(d, S);
+}
+function creaTexCrateri(){   // crateri di tante grandezze (molti piccoli, pochi grandi), quelli giovani sopra quelli vecchi
+  const S = 512, rnd = generatore(771177), h = new Float32Array(S * S), rMin = 2.5, rMax = 60, K = 1 - Math.pow(rMin / rMax, 1.8);
+  const lista = [];
+  for (let n = 0; n < 500; n++){ const fresco = rnd(); lista.push([rMin * Math.pow(1 - rnd() * K, -1 / 1.8), rnd() * S, rnd() * S, 0.12 + 0.3 * fresco, (0.02 + 0.06 * fresco) * (0.7 + 0.6 * rnd())]); }   // alcuni giovani e profondi, altri consumati
+  lista.sort((p, q) => q[0] - p[0]);
+  for (const [r, cx, cy, kp, kb] of lista){
+    const prof = r * kp, bordo = r * kb, est = 2.2, E = Math.ceil(r * est), x0 = Math.floor(cx), y0 = Math.floor(cy);
+    for (let y = -E; y <= E; y++) for (let x = -E; x <= E; x++){
+      const dx = x0 + x + 0.5 - cx, dy = y0 + y + 0.5 - cy, t = Math.sqrt(dx * dx + dy * dy) / r;
+      if (t >= est) continue;
+      const i = (((y0 + y) % S + S) % S) * S + (((x0 + x) % S + S) % S);
+      if (t < 1){ const tp = Math.pow(t, 2.6); h[i] = h[i] * (0.15 + 0.85 * tp) - prof + (prof + bordo) * tp; }   // conca col fondo piatto: cancella in parte quelli più vecchi
+      else { const q = (est - t) / (est - 1); h[i] += bordo * q * q * Math.sqrt(q); }   // bordo rialzato che sfuma
+    }
+  }
+  const rug = rumoreTile(S, [64, 128], rnd);   // il suolo tra i crateri non è liscio
+  for (let i = 0; i < S * S; i++) h[i] += (rug[i] - 0.5) * 1.6;
+  // si salvano le pendenze (non l'altezza: con 256 livelli le conche larghe e basse sembrerebbero a gradini)
+  const gx = new Float32Array(S * S), gy = new Float32Array(S * S);
+  let gMax = 1e-6, hMax = 1e-6;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++){
+    const i = y * S + x;
+    gx[i] = (h[y * S + (x + 1) % S] - h[y * S + (x + S - 1) % S]) / 2;
+    gy[i] = (h[((y + 1) % S) * S + x] - h[((y + S - 1) % S) * S + x]) / 2;
+    gMax = Math.max(gMax, Math.abs(gx[i]), Math.abs(gy[i])); hMax = Math.max(hMax, Math.abs(h[i]));
+  }
+  gMax = Math.min(gMax, 1.2);
+  const liscio = rumoreTile(S, [4, 8, 16, 32], rnd), d = new Uint8Array(S * S * 4), q = v => Math.max(0, Math.min(255, Math.round(v * 255)));
+  for (let i = 0; i < S * S; i++){ d[i * 4] = q(0.5 + 0.5 * gx[i] / gMax); d[i * 4 + 1] = q(0.5 + 0.5 * gy[i] / gMax); d[i * 4 + 2] = q(0.5 + 0.5 * h[i] / hMax); d[i * 4 + 3] = q(liscio[i]); }
+  const t = texDati(d, S);
+  t.cratG = 2 * gMax;   // pendenza = (valore - 0,5) x cratG
+  return t;
+}
+setTimeout(() => { if (!texRocce){ texRocce = creaTexRocce(); texCrateri = creaTexCrateri(); } }, 2500);
+// quante rocce disegnate: (ghiaia, sassi, massi)
+const ROCCE_VERO = {Luna: [1, 0.55, 0.3], Mercurio: [1, 0.55, 0.3], Marte: [1, 1, 0.75], Venere: [1, 0.9, 0.6], Io: [0.8, 0.45, 0.3],
+  Europa: [0.5, 0.2, 0.2], Encelado: [0.5, 0.2, 0.2], Titano: [0.9, 0.5, 0.3], Plutone: [0.6, 0.3, 0.3]};
+const ROCCE_TIPO = {lava: [1, 0.9, 0.85], deserto: [1, 0.3, 0.2], roccioso: [1, 0.85, 0.6], oceano: [0.7, 0.35, 0.3], ghiaccio: [0.55, 0.3, 0.3]};
+function rocceDi(c){ return (!c.suaStella && ROCCE_VERO[c.nome]) || ROCCE_TIPO[c.tipo] || [1, 0.7, 0.5]; }
 const matSuolo = new THREE.ShaderMaterial({
-  uniforms: {mappa: {value: null}, soleV: uSoleV, dettaglio: {value: texDettaglio}},
+  uniforms: Object.assign({mappa: {value: TEX_NERA}, rilievo: {value: TEX_NERA}, rocce: {value: TEX_BIANCA}, nuvMappa: {value: TEX_NERA}, ombraM: {value: TEX_BIANCA},
+    crateri: {value: TEX_NERA}, cratK: {value: 0}, cratH: {value: 0.1}, offT2: {value: new THREE.Vector3()},
+    soleV: uSoleV, pC: {value: new THREE.Vector3()}, offT: {value: new THREE.Vector3()}, tipoB: {value: 0}, lommel: {value: 0}, luciK: {value: 0},
+    nuvOn: {value: 0}, nuvGiro: {value: 0}, conAria: {value: 0}, rocceK: {value: new THREE.Vector3(1, 0.7, 0.5)}, rilK: {value: 1},
+    mOmbra: {value: new THREE.Matrix4()}, ombraOn: {value: 0}, ombraTexel: {value: new THREE.Vector2(1 / 1024, 1 / 1024)}, ombraBias: {value: -0.0005}}, uniformAriaVuota()),
   vertexShader: `#include <common>
     #include <logdepthbuf_pars_vertex>
-    attribute vec2 dett; varying vec3 vN; varying vec3 vP; varying vec2 vUv; varying vec2 vDett;
-    void main(){ vUv = uv; vDett = dett; vN = normalize(normalMatrix * normal); vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p;
-    #include <logdepthbuf_vertex>
+    attribute vec2 terra2; uniform vec3 offT; uniform vec3 offT2;
+    varying vec3 vN; varying vec3 vP; varying vec2 vUv; varying vec3 vT3; varying vec3 vNo; varying vec2 vTerra; varying vec3 vT4;
+    void main(){
+      vUv = uv; vTerra = terra2; vNo = normal; vT3 = position + offT; vT4 = position + offT2;
+      vN = normalize(normalMatrix * normal); vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p;
+      #include <logdepthbuf_vertex>
     }`,
-  fragmentShader: `uniform sampler2D mappa; uniform sampler2D dettaglio; uniform vec3 soleV;
-    varying vec3 vN; varying vec3 vP; varying vec2 vUv; varying vec2 vDett;
+  fragmentShader: GLSL_ARIA + `uniform sampler2D mappa; uniform sampler2D rilievo; uniform sampler2D rocce; uniform sampler2D nuvMappa; uniform sampler2D ombraM;
+    uniform vec3 soleV; uniform vec3 pC; uniform float tipoB; uniform float lommel; uniform float luciK; uniform float nuvOn; uniform float nuvGiro;
+    uniform float conAria; uniform vec3 rocceK; uniform float rilK; uniform mat4 mOmbra; uniform float ombraOn; uniform vec2 ombraTexel; uniform float ombraBias;
+    uniform sampler2D crateri; uniform float cratK; uniform float cratH; uniform mat3 normalMatrix;
+    varying vec3 vN; varying vec3 vP; varying vec2 vUv; varying vec3 vT3; varying vec3 vNo; varying vec2 vTerra; varying vec3 vT4;
+    #include <packing>
     #include <logdepthbuf_pars_fragment>
+    vec4 tri(sampler2D t, vec3 p, vec3 w){ return texture2D(t, p.yz) * w.x + texture2D(t, p.xz) * w.y + texture2D(t, p.xy) * w.z; }
+    vec3 gTri(vec4 a, vec4 b, vec4 c, vec3 w){   // pendenza dei crateri negli assi del corpo, dalle tre viste
+      return w.x * vec3(0.0, a.r - 0.5, a.g - 0.5) + w.y * vec3(b.r - 0.5, 0.0, b.g - 0.5) + w.z * vec3(c.r - 0.5, c.g - 0.5, 0.0);
+    }
+    vec4 h43(vec3 p){ vec4 q = fract(p.xyzx * vec4(0.1031, 0.1030, 0.0973, 0.1099)); q += dot(q, q.wzxy + 33.33); return fract((q.xxyz + q.yzzw) * q.zywx); }
+    // un sasso per cella (celle di s metri, N celle prima di ripetersi): un "cubo smussato" un po' allungato e mezzo sepolto,
+    // tanti piccoli e pochi grandi. Dà l'altezza in metri e la tinta
+    float sasso(vec3 p, float s, float N, float quanti, out float tinta){
+      vec3 g = p / s, ci = floor(g), f = g - ci;
+      ci = mod(ci, N);
+      vec4 a = h43(ci), b = h43(ci + 19.19);
+      tinta = b.w;
+      if (a.w > quanti) return 0.0;
+      float r = 0.1 + 0.27 * b.x * b.x;
+      vec3 d = abs(f - (vec3(1.35 * r) + (1.0 - 2.7 * r) * a.xyz)) / (0.72 + 0.56 * vec3(b.y, b.z, fract(b.y * 7.1 + b.z * 3.3)));
+      d = d * d * d;
+      return max(0.0, r - pow(d.x + d.y + d.z, 0.33333)) * s * 0.7;
+    }
+    float ombraPers(){   // l'ombra del personaggio (dalla mappa delle ombre della luce)
+      vec3 s = (mOmbra * vec4(vP, 1.0)).xyz;
+      if (s.x <= 0.0 || s.x >= 1.0 || s.y <= 0.0 || s.y >= 1.0 || s.z >= 1.0) return 1.0;
+      float z = s.z + ombraBias, o = 0.0;
+      for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) o += step(z, unpackRGBAToDepth(texture2D(ombraM, s.xy + vec2(float(i), float(j)) * ombraTexel)));
+      return o / 9.0;
+    }
     void main(){
       #include <logdepthbuf_fragment>
-      vec3 c = texture2D(mappa, vUv).rgb;
-      float d1 = texture2D(dettaglio, vDett).r, d2 = texture2D(dettaglio, vDett * 0.1).g, d3 = texture2D(dettaglio, vDett * 0.0123).g;
-      c *= (0.75 + d1 * 0.5) * (0.8 + d2 * 0.4) * (0.8 + d3 * 0.4);
-      float l = max(dot(normalize(vN), normalize(soleV - vP)), 0.0);
-      gl_FragColor = vec4(c * (0.035 + 1.1 * l), 1.0);
-    }`
+      vec3 col = texture2D(mappa, vUv).rgb;
+      vec4 ril = texture2D(rilievo, vUv);
+      vec3 Su = normalize(vP - pC), Ng = normalize(mix(Su, normalize(vN), rilK)), L = normalize(soleV - vP), V = normalize(-vP);
+      float acqua = tipoB > 0.5 && tipoB < 1.5 ? smoothstep(0.5, 0.9, ril.b) : 0.0, lava = tipoB > 1.5 ? ril.b : 0.0, terra = 1.0 - max(acqua, lava * 0.8);
+      // rocce disegnate (solo luce e colore): ghiaia (immagine ogni 3 m), sassi e massi (uno per cella, ogni cella diversa),
+      // crateri piccoli (tre grandezze) e zone; viste dai tre lati, così vanno bene anche sui pendii
+      float dist = length(vP), pend = vTerra.y;
+      vec3 bw = pow(abs(normalize(vNo)), vec3(4.0)); bw /= bw.x + bw.y + bw.z;
+      vec4 r1 = tri(rocce, vT3 * 0.33333333, bw);
+      vec3 p1 = vT4 * 0.0005;
+      vec4 c1a = texture2D(crateri, p1.yz), c1b = texture2D(crateri, p1.xz), c1c = texture2D(crateri, p1.xy);
+      float zA = c1a.a * bw.x + c1b.a * bw.y + c1c.a * bw.z;
+      float zona = smoothstep(0.3, 0.8, zA * 0.9 + pend * 0.9 + (r1.a - 0.5) * 0.15);   // più sassi sui pendii e in certe zone
+      float tS = 0.5, tB = 0.5, tM = 0.5, hS = 0.0, hB = 0.0, hM = 0.0;
+      float fS = (1.0 - smoothstep(25.0, 70.0, dist)) * terra, qS = (0.05 + 0.33 * zona) * rocceK.y;
+      float fB = (1.0 - smoothstep(150.0, 420.0, dist)) * terra, qB = (0.015 + 0.25 * zona) * rocceK.z;
+      float fM = smoothstep(40.0, 90.0, dist) * (1.0 - smoothstep(500.0, 1400.0, dist)) * terra, qM = (0.006 + 0.12 * smoothstep(0.5, 1.0, zona)) * rocceK.z;
+      if (fS * qS > 0.0) hS = sasso(vT3, 0.48, 12800.0, qS, tS) * fS;
+      if (fB * qB > 0.0) hB = sasso(vT3, 2.4, 2560.0, qB, tB) * fB * 0.75;
+      if (fM * qM > 0.0) hM = sasso(vT3, 8.0, 768.0, qM, tM) * fM;
+      float fG = rocceK.x * terra * (1.0 - smoothstep(10.0, 35.0, dist));
+      float cG = smoothstep(0.0, 0.25, r1.r) * fG, cS = smoothstep(0.0, 0.012, hS), cB = smoothstep(0.0, 0.05, hB), cM = smoothstep(0.0, 0.15, hM);
+      float alb = (1.0 + (r1.b - 0.5) * 0.3 * rocceK.x) * mix(1.0, 0.75 + 0.5 * r1.g, cG)
+                * mix(1.0, 0.68 + 0.6 * tS, cS) * mix(1.0, 0.66 + 0.62 * tB, cB) * mix(1.0, 0.64 + 0.64 * tM, cM) * (0.9 + 0.2 * zA);
+      float grigio = dot(col, vec3(0.333));
+      col = mix(col, vec3(grigio) * 0.8, smoothstep(0.4, 0.8, pend) * 0.55 * terra);   // pendii ripidi: roccia nuda
+      col *= mix(1.0, alb, terra);
+      vec3 Nc = Ng;
+      if (cratK > 0.0){   // crateri piccoli disegnati dove i triangoli non arrivano (più lontano, più grandi): pendenze dall'immagine
+        vec3 p2 = vT4 * 0.000166666667 + 0.37, p3 = vT4 * 0.0000555555556 + 0.71;
+        vec4 c2a = texture2D(crateri, p2.yz), c2b = texture2D(crateri, p2.xz), c2c = texture2D(crateri, p2.xy);
+        vec4 c3a = texture2D(crateri, p3.yz), c3b = texture2D(crateri, p3.xz), c3c = texture2D(crateri, p3.xy);
+        float z2 = c2a.a * bw.x + c2b.a * bw.y + c2c.a * bw.z, z3 = c3a.a * bw.x + c3b.a * bw.y + c3c.a * bw.z;
+        // quando un pixel copre più suolo di qualche cratere, quei crateri non si distinguono più e non si disegnano:
+        // guardando radente verso l'orizzonte le colline lontane sembrano lisce, come nelle foto vere (prima ogni cratere
+        // diventava un trattino bianco e nero); dall'alto, dove un pixel copre poco suolo, restano
+        float mPx = length(fwidth(vP));   // metri di suolo in un pixel (lungo il lato più lungo)
+        vec3 G = gTri(c1a, c1b, c1c, bw) * smoothstep(500.0, 1500.0, dist) * (0.4 + 1.2 * z2) * (1.0 - smoothstep(8.0, 32.0, mPx))
+               + gTri(c2a, c2b, c2c, bw) * smoothstep(1500.0, 4500.0, dist) * (0.4 + 1.2 * z3) * (1.0 - smoothstep(24.0, 96.0, mPx))
+               + gTri(c3a, c3b, c3c, bw) * smoothstep(4500.0, 13000.0, dist) * (1.0 - smoothstep(70.0, 280.0, mPx));
+        vec3 Gv = normalMatrix * (G * cratH * cratK * rilK * terra);
+        Nc = normalize(Ng - (Gv - Ng * dot(Ng, Gv)));
+      }
+      // rilievo fine, solo luce: la forma dei sassi disegnati
+      float H = (r1.r * 0.035 * fG + hS + hB + hM) * rilK;
+      vec3 sx = dFdx(vP), sy = dFdy(vP), R1 = cross(sy, Nc), R2 = cross(Nc, sx);
+      float det = dot(sx, R1);
+      vec3 N = normalize(abs(det) * Nc - sign(det) * (dFdx(H) * R1 + dFdy(H) * R2));
+      N = normalize(mix(Nc, N, smoothstep(-0.15, 0.35, dot(N, V))));   // il lato di un sasso che non si vedrebbe non fa una macchia scura
+      float nlG = dot(Su, L), mu0 = max(dot(N, L), 0.0), mu = max(dot(N, V), 0.0);
+      float wO = max(0.008, fwidth(vTerra.x) * 0.7), alSole = smoothstep(-wO, wO, vTerra.x);   // ombre delle montagne, bordo sfumato quanto un pixel
+      // lontano, guardando radente il suolo, un triangolo copre colline intere: con la stella alle spalle le ombre stanno dietro
+      // le colline e non si vedono (con i triangoli grandi invece "uscivano" a macchie nere sull'orizzonte)
+      vec3 Vo = V - Su * dot(V, Su), Lo = L - Su * dot(L, Su);
+      float nasc = smoothstep(0.3, 1.0, dot(Vo, Lo) * inversesqrt(dot(Vo, Vo) * dot(Lo, Lo) + 1e-12));
+      alSole = mix(alSole, 1.0, nasc * smoothstep(1500.0, 6000.0, dist) * (1.0 - smoothstep(0.05, 0.25, dot(V, Su))));
+      float diff = mix(mu0, 2.0 * mu0 / (mu0 + mu + 1e-3), lommel) * mix(smoothstep(-0.03, 0.02, nlG), alSole, rilK);
+      if (ombraOn > 0.5) diff *= ombraPers();
+      if (nuvOn > 0.5) diff *= 1.0 - 0.5 * texture2D(nuvMappa, vec2(vUv.x - nuvGiro, vUv.y)).r;   // ombra delle nuvole
+      vec3 luce = vec3(1.0), amb = vec3(conAria > 0.5 ? 0.03 : 0.055);   // senz'aria: la luce rimandata dal suolo illuminato attorno
+      if (conAria > 0.5){ luce = aLuceOcchio(nlG); amb += normalize(aBeta + aMie + 1e-6) * 0.09 * smoothstep(-0.2, 0.25, nlG); }
+      vec3 c = col * (amb + 1.1 * diff * luce);
+      float notte = 1.0 - smoothstep(-0.1, 0.06, nlG);
+      c += ril.g * luciK * notte * vec3(1.0, 0.72, 0.4);                                                  // luci delle città (dall'alto)
+      if (lava > 0.0) c += lava * lava * vec3(1.0, 0.36, 0.08) * (0.45 + 0.9 * notte);                    // lava accesa
+      if (acqua > 0.0) c += luce * acqua * pow(max(dot(N, normalize(L + V)), 0.0), 160.0) * 0.9 * alSole * step(0.0, nlG);   // il mare luccica
+      if (conAria > 0.5){ vec3 o = -aC / aR, d = normalize(vP), dentro, tr; aAria(o, d, min(length(vP) / aR, aSuolo(o, d) + 0.004), 6.0, dentro, tr); c = aFoschia(c, dentro, tr); }
+      gl_FragColor = vec4(c, 1.0);
+    }`,
+  extensions: {derivatives: true}
 });
-const suolo = new THREE.Mesh(geoSuolo, matSuolo);
+const suolo = new THREE.Mesh(pezziSuolo[0].geo, matSuolo);
 suolo.frustumCulled = false; suolo.visible = false;
+suolo.onBeforeRender = (r, s, cam) => {   // l'ombra del personaggio: dalla telecamera alla mappa delle ombre (calcolato qui, preciso anche lontano dal centro del mondo)
+  const u = matSuolo.uniforms, sh = sole.shadow, si = r.shadowMap.enabled && sole.castShadow && sh.map;
+  u.ombraOn.value = si ? 1 : 0;
+  if (si){ u.ombraM.value = sh.map.texture; u.mOmbra.value.multiplyMatrices(sh.matrix, cam.matrixWorld); u.ombraTexel.value.set(1 / sh.mapSize.x, 1 / sh.mapSize.y); u.ombraBias.value = sh.bias; }
+};
 scene.add(suolo);
-let suoloDi = null, raggioPatch = 0;
-const centroSuolo = new THREE.Vector3(9, 9, 9), _suL = new THREE.Vector3(), _qS = new THREE.Quaternion(), _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _dS0 = new THREE.Vector3();
+let suoloDi = null, raggioPatch = 0, suoloA = null, lavoroS = null, ombreS = null;
+const centroSuolo = new THREE.Vector3(9, 9, 9), _suL = new THREE.Vector3(), _qS = new THREE.Quaternion(), _sS = new THREE.Vector3(), _sS2 = new THREE.Vector3();
 function staccaSuolo(){
-  if (suoloDi && suoloDi.mesh) suoloDi.mesh.scale.setScalar(suoloDi.raggio);
-  suoloDi = null; suolo.visible = false;
+  if (suoloDi && suoloDi.mesh){ suoloDi.mesh.scale.setScalar(suoloDi.raggio); const u = suoloDi.mesh.material.uniforms; if (u && u.buco) u.buco.value.w = 2; }
+  suoloDi = null; suolo.visible = false; suoloA = null; lavoroS = null; ombreS = null; raggioPatch = 0;
+}
+// distanza dal centro del corpo del triangolo disegnato nella direzione d (vettore unitario, assi del corpo); null fuori dal pezzo
+function raggioPezzo(P, d){
+  const cz = d.x * P.suL.x + d.y * P.suL.y + d.z * P.suL.z, dist = Math.acos(cz > 1 ? 1 : cz < -1 ? -1 : cz) * P.Rc;
+  if (dist >= distAnello(P, P.nAn) * 0.999) return null;
+  let ang = Math.atan2(d.dot(P.e2), d.dot(P.e1)); if (ang < 0) ang += 2 * Math.PI;
+  const kf = anelloDi(P, dist), k0 = Math.min(P.nAn - 1, Math.floor(kf)), fr = kf - k0;
+  const jf = ang / (2 * Math.PI) * SE_S, j0 = Math.floor(jf) % SE_S, j1 = (j0 + 1) % SE_S, fa = jf - Math.floor(jf);
+  let ia, ib, ic;
+  if (k0 === 0){ ia = 0; ib = 1 + j0; ic = 1 + j1; }
+  else {
+    const a = 1 + (k0 - 1) * SE_S + j0, b = 1 + (k0 - 1) * SE_S + j1;
+    if (fr + fa <= 1){ ia = a; ib = a + SE_S; ic = b; } else { ia = b; ib = a + SE_S; ic = b + SE_S; }
+  }
+  const p = P.p, Ax = p[ia * 3], Ay = p[ia * 3 + 1], Az = p[ia * 3 + 2];
+  const ux = p[ib * 3] - Ax, uy = p[ib * 3 + 1] - Ay, uz = p[ib * 3 + 2] - Az, vx = p[ic * 3] - Ax, vy = p[ic * 3 + 1] - Ay, vz = p[ic * 3 + 2] - Az;
+  const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+  const nd = nx * d.x + ny * d.y + nz * d.z;
+  if (Math.abs(nd) < 1e-30) return null;
+  return (nx * (Ax + P.C.x) + ny * (Ay + P.C.y) + nz * (Az + P.C.z)) / nd;
+}
+// altezza del pezzo nel punto (dist, ang), in mezzo ai suoi punti (per le ombre)
+function hPolare(P, dist, ang){
+  let kf = anelloDi(P, dist); if (kf > P.nAn - 1e-6) kf = P.nAn - 1e-6;
+  let jf = ang / (2 * Math.PI) * SE_S; jf -= Math.floor(jf / SE_S) * SE_S;
+  const j0 = Math.floor(jf) % SE_S, j1 = (j0 + 1) % SE_S, fa = jf - Math.floor(jf), k0 = Math.floor(kf), fr = kf - k0, h = P.h;
+  const a0 = k0 === 0 ? h[0] : h[1 + (k0 - 1) * SE_S + j0] * (1 - fa) + h[1 + (k0 - 1) * SE_S + j1] * fa;
+  const a1 = h[1 + k0 * SE_S + j0] * (1 - fa) + h[1 + k0 * SE_S + j1] * fa;
+  return a0 + (a1 - a0) * fr;
+}
+// prepara il pezzo P attorno alla direzione suL (assi del corpo): raggio fin dove arriva, s0 = passo vicino ai piedi
+function iniziaPezzo(P, c, suL, raggio, s0, stella){
+  P.c = c; P.Rc = c.raggio; P.suL.copy(suL); P.C.copy(suL).multiplyScalar(c.raggio); P.raggio = raggio;
+  P.e1.set(0, 1, 0); tangente(P.e1, suL); if (P.e1.lengthSq() < 1e-12){ P.e1.set(1, 0, 0); tangente(P.e1, suL); }
+  P.e1.normalize(); P.e2.crossVectors(suL, P.e1);
+  const nAn = Math.max(LIN_S + 1, Math.min(AN_S, LIN_S + Math.ceil(Math.log(raggio / (s0 * LIN_S)) / LNQ_S)));
+  P.nAn = nAn; P.s0 = raggio / (LIN_S * Math.exp((nAn - LIN_S) * LNQ_S));
+  P.uC = (Math.atan2(suL.z, -suL.x) / (2 * Math.PI) + 1) % 1;
+  P.offT.set(P.C.x - PERIODO_T * Math.floor(P.C.x / PERIODO_T), P.C.y - PERIODO_T * Math.floor(P.C.y / PERIODO_T), P.C.z - PERIODO_T * Math.floor(P.C.z / PERIODO_T));
+  P.offT2.set(P.C.x - PERIODO_T2 * Math.floor(P.C.x / PERIODO_T2), P.C.y - PERIODO_T2 * Math.floor(P.C.y / PERIODO_T2), P.C.z - PERIODO_T2 * Math.floor(P.C.z / PERIODO_T2));
+  P.sole.copy(stella); P.hMax = -Infinity;
+  return {P, fase: 0, i: 0};
+}
+function nVert(P){ return 1 + P.nAn * SE_S; }
+// fase 0: altezze, posizioni, coordinate dell'immagine
+function altezzeDa(P, i0, i1){
+  const c = P.c, Rc = P.Rc, A = P.geo.attributes, pos = A.position.array, uv = A.uv.array, T = A.terra2.array, p = P.p, h = P.h;
+  const R = distAnello(P, P.nAn), sL = P.suL, e1 = P.e1, e2 = P.e2, C = P.C;
+  for (let v = i0; v < i1; v++){
+    const k = v === 0 ? 0 : 1 + Math.floor((v - 1) / SE_S), j = v === 0 ? 0 : (v - 1) % SE_S;
+    const dist = distAnello(P, k), ang = j / SE_S * 2 * Math.PI, t = dist / Rc, st = Math.sin(t), ct = Math.cos(t), ca = Math.cos(ang) * st, sa = Math.sin(ang) * st;
+    const x = sL.x * ct + e1.x * ca + e2.x * sa, y = sL.y * ct + e1.y * ca + e2.y * sa, z = sL.z * ct + e1.z * ca + e2.z * sa;
+    const passo = k <= LIN_S ? P.s0 : dist * (Q_S - 1), lMin = Math.max(LMIN_GEO, 2.5 * passo);
+    const taglio = 1 - THREE.MathUtils.smoothstep(dist, 0.75 * R, 0.985 * R);   // verso il bordo il rilievo sparisce: lì comincia la sfera
+    const hh = taglio > 0 ? altezzaSuolo(c, x, y, z, lMin) * taglio : 0, r = Rc + hh;
+    h[v] = hh; if (hh > P.hMax) P.hMax = hh;
+    const px = x * r - C.x, py = y * r - C.y, pz = z * r - C.z;
+    p[v * 3] = px; p[v * 3 + 1] = py; p[v * 3 + 2] = pz;
+    pos[v * 3] = px; pos[v * 3 + 1] = py; pos[v * 3 + 2] = pz;
+    let u = Math.atan2(z, -x) / (2 * Math.PI); u += Math.round(P.uC - u);
+    uv[v * 2] = u; uv[v * 2 + 1] = 1 - Math.acos(y > 1 ? 1 : y < -1 ? -1 : y) / Math.PI;
+    T[v * 2] = 1;
+  }
+}
+// fase 1: normali (dai punti accanto) e pendenza
+function normaliDa(P, i0, i1){
+  const A = P.geo.attributes, N = A.normal.array, T = A.terra2.array, p = P.p, nAn = P.nAn, C = P.C;
+  const id = (k, j) => k === 0 ? 0 : 1 + (k - 1) * SE_S + ((j % SE_S) + SE_S) % SE_S;
+  for (let v = i0; v < i1; v++){
+    let ax, ay, az, bx, by, bz;   // a: verso fuori, b: di lato (in senso antiorario visto dall'alto)
+    if (v === 0){
+      const i1a = id(1, 0), i1b = id(1, SE_S / 2), i1c = id(1, SE_S / 4), i1d = id(1, 3 * SE_S / 4);
+      ax = p[i1a * 3] - p[i1b * 3]; ay = p[i1a * 3 + 1] - p[i1b * 3 + 1]; az = p[i1a * 3 + 2] - p[i1b * 3 + 2];
+      bx = p[i1c * 3] - p[i1d * 3]; by = p[i1c * 3 + 1] - p[i1d * 3 + 1]; bz = p[i1c * 3 + 2] - p[i1d * 3 + 2];
+    } else {
+      const k = 1 + Math.floor((v - 1) / SE_S), j = (v - 1) % SE_S;
+      const o = id(Math.min(nAn, k + 1), j), n = k === 1 ? 0 : id(k - 1, j), l = id(k, j + 1), r = id(k, j - 1);
+      ax = p[o * 3] - p[n * 3]; ay = p[o * 3 + 1] - p[n * 3 + 1]; az = p[o * 3 + 2] - p[n * 3 + 2];
+      bx = p[l * 3] - p[r * 3]; by = p[l * 3 + 1] - p[r * 3 + 1]; bz = p[l * 3 + 2] - p[r * 3 + 2];
+    }
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+    N[v * 3] = nx; N[v * 3 + 1] = ny; N[v * 3 + 2] = nz;
+    const X = p[v * 3] + C.x, Y = p[v * 3 + 1] + C.y, Z = p[v * 3 + 2] + C.z, rl = Math.sqrt(X * X + Y * Y + Z * Z);
+    const cs = (nx * X + ny * Y + nz * Z) / rl;
+    T[v * 2 + 1] = Math.sqrt(Math.max(0, 1 - cs * cs));   // 0 in piano, 0,7 a 45 gradi
+  }
+}
+// fase 2: ombre delle montagne. Da ogni punto si guarda verso la stella, a passi sempre più lunghi:
+// se il suolo è più alto della stella, il punto è in ombra. Si salva di quanto la stella è sopra (+) o sotto (-) le montagne
+// (seno dell'angolo): la scheda video sfuma il bordo pixel per pixel (la stella non è un punto, e lontano un pixel copre tanto suolo)
+function ombreDa(P, i0, i1){
+  const T = P.geo.attributes.terra2.array, p = P.p, Rc = P.Rc, S = P.sole, C = P.C, sL = P.suL, e1 = P.e1, e2 = P.e2;
+  const Rmax = distAnello(P, P.nAn) * 0.99, hMax = P.hMax;
+  for (let v = i0; v < i1; v++){
+    const X = p[v * 3] + C.x, Y = p[v * 3 + 1] + C.y, Z = p[v * 3 + 2] + C.z, r = Math.sqrt(X * X + Y * Y + Z * Z);
+    const dx = X / r, dy = Y / r, dz = Z / r, el = S.x * dx + S.y * dy + S.z * dz;   // seno dell'altezza della stella
+    if (el > 0.55){ T[v * 2] = 1; continue; }
+    if (el < -0.2){ T[v * 2] = -1; continue; }
+    let hx = S.x - el * dx, hy = S.y - el * dy, hz = S.z - el * dz; const hl = Math.sqrt(hx * hx + hy * hy + hz * hz) || 1; hx /= hl; hy /= hl; hz /= hl;
+    const dS = dx * sL.x + dy * sL.y + dz * sL.z, hS = hx * sL.x + hy * sL.y + hz * sL.z;
+    const d1 = dx * e1.x + dy * e1.y + dz * e1.z, h1 = hx * e1.x + hy * e1.y + hz * e1.z;
+    const d2 = dx * e2.x + dy * e2.y + dz * e2.z, h2 = hx * e2.x + hy * e2.y + hz * e2.z;
+    const k = v === 0 ? 0 : 1 + Math.floor((v - 1) / SE_S), passo = k <= LIN_S ? P.s0 : distAnello(P, k) * (Q_S - 1);
+    let s = Math.max(6, 0.6 * passo);
+    const tanEl = el / Math.sqrt(Math.max(1e-6, 1 - el * el)), sopra = hMax - P.h[v] + 3;
+    let maxSin = -1;
+    for (let n = 0; n < 30; n++){
+      if (s * tanEl + s * s / (2 * Rc) > sopra) break;   // oltre, nessun rilievo può coprire la stella
+      const a = s / Rc, ca = 1 - a * a / 2, sa = a - a * a * a / 6;
+      const cz = dS * ca + hS * sa, dq = Math.acos(cz > 1 ? 1 : cz < -1 ? -1 : cz) * Rc;
+      if (dq >= Rmax) break;
+      let ang = Math.atan2(d2 * ca + h2 * sa, d1 * ca + h1 * sa); if (ang < 0) ang += 2 * Math.PI;
+      const rq = Rc + hPolare(P, dq, ang);
+      const qx = dx * ca + hx * sa, qy = dy * ca + hy * sa, qz = dz * ca + hz * sa;
+      const wx = qx * rq - X, wy = qy * rq - Y, wz = qz * rq - Z;
+      const sinE = (wx * dx + wy * dy + wz * dz) / Math.sqrt(wx * wx + wy * wy + wz * wz);
+      if (sinE > maxSin) maxSin = sinE;
+      s *= 1.42;
+    }
+    T[v * 2] = Math.max(-1, Math.min(1, el - maxSin - 0.004));
+  }
+}
+// quanto sole arriva nel punto d (vettore unitario, assi del corpo): dalle ombre delle montagne dei punti attorno (1 = sole pieno)
+function ombraPezzo(P, d){
+  const cz = d.dot(P.suL), dist = Math.acos(cz > 1 ? 1 : cz < -1 ? -1 : cz) * P.Rc;
+  const kf = anelloDi(P, dist); if (kf > P.nAn - 1e-6) return 1;
+  let ang = Math.atan2(d.dot(P.e2), d.dot(P.e1)); if (ang < 0) ang += 2 * Math.PI;
+  const jf = ang / (2 * Math.PI) * SE_S, j0 = Math.floor(jf) % SE_S, j1 = (j0 + 1) % SE_S, fa = jf - Math.floor(jf), k0 = Math.floor(kf), fr = kf - k0;
+  const T = P.geo.attributes.terra2.array;
+  const a0 = k0 === 0 ? T[0] : T[(1 + (k0 - 1) * SE_S + j0) * 2] * (1 - fa) + T[(1 + (k0 - 1) * SE_S + j1) * 2] * fa;
+  const a1 = T[(1 + k0 * SE_S + j0) * 2] * (1 - fa) + T[(1 + k0 * SE_S + j1) * 2] * fa;
+  return THREE.MathUtils.smoothstep(a0 + (a1 - a0) * fr, -0.008, 0.008);   // come nel suolo disegnato
+}
+// lavora sul pezzo in preparazione per al massimo ms millisecondi (Infinity = tutto subito); true quando è pronto
+function lavoraPezzo(L, ms){
+  const t0 = performance.now(), P = L.P, n = nVert(P), fasi = [altezzeDa, normaliDa, ombreDa];
+  while (L.fase < 3){
+    const i1 = Math.min(n, L.i + 384);
+    fasi[L.fase](P, L.i, i1);
+    L.i = i1;
+    if (L.i >= n){ L.fase++; L.i = 0; }
+    if (performance.now() - t0 > ms) break;
+  }
+  if (L.fase < 3) return false;
+  const A = P.geo.attributes;
+  for (const a of ['position', 'normal', 'uv', 'terra2']){ A[a].updateRange.offset = 0; A[a].updateRange.count = n * A[a].itemSize; A[a].needsUpdate = true; }
+  P.geo.setDrawRange(0, (SE_S + (P.nAn - 1) * SE_S * 2) * 3);
+  return true;
+}
+function usaPezzo(P){   // il pezzo pronto diventa quello che si vede e su cui si cammina
+  suoloA = P; suolo.geometry = P.geo; suolo.visible = true;
+  centroSuolo.copy(P.suL); raggioPatch = distAnello(P, P.nAn);
+  matSuolo.uniforms.offT.value.copy(P.offT); matSuolo.uniforms.offT2.value.copy(P.offT2);
+  const u = P.c.mesh && P.c.mesh.material.uniforms;
+  if (u && u.buco) u.buco.value.set(P.suL.x, P.suL.y, P.suL.z, Math.cos(Math.min(Math.PI, 0.985 * raggioPatch / P.Rc)));   // lì la sfera non si disegna
 }
 function ricentraSuolo(){
   let c = suCorpo;
@@ -2232,48 +3332,51 @@ function ricentraSuolo(){
     if (!c || !c.mesh || !c.mesh.material.uniforms) return;
     suoloDi = c;
     if (c.suaStella) texturaVera(c);
-    matSuolo.uniforms.mappa.value = c.mesh.material.uniforms.mappa.value;
-    c.mesh.scale.setScalar(c.raggio * 0.998);   // la sfera (con pochi lati) un po' più in basso: sopra si vede il terreno vicino
-    raggioPatch = 0; suolo.visible = true;
+    datiRilievo(c);
+    if (!texRocce){ texRocce = creaTexRocce(); texCrateri = creaTexCrateri(); }
+    const ms = matSuolo.uniforms;
+    ms.mappa.value = c.mesh.material.uniforms.mappa.value; ms.rocce.value = texRocce; ms.rocceK.value.fromArray(rocceDi(c));
+    ms.crateri.value = texCrateri; ms.cratH.value = texCrateri.cratG; ms.cratK.value = c.ril ? c.ril.cr : 0;   // crateri piccoli disegnati
   }
   if (!c) return;
   const q = qCorpo(c), Rc = c.raggio;
   _qS.copy(q).invert();
   _suL.copy(pos).sub(c.w).applyQuaternion(_qS);
-  const altP = Math.max(0, _suL.length() - Rc); _suL.normalize();
-  const raggio = Math.min(Rc * 1.4, 2500000, VICINO + 1.3 * Math.sqrt(2 * Rc * altP));   // fino all'orizzonte
-  if (raggioPatch === 0 || centroSuolo.distanceTo(_suL) * Rc > Math.max(200, raggioPatch * 0.03) || Math.abs(raggio / raggioPatch - 1) > 0.15) costruisciSuolo(Rc, _suL, raggio);
-  suolo.position.copy(centroSuolo).multiplyScalar(Rc).applyQuaternion(q).add(c.w);
-  suolo.quaternion.copy(q);
-}
-function costruisciSuolo(Rc, suL, raggio){
-  centroSuolo.copy(suL); raggioPatch = raggio;
-  _e1.set(0, 1, 0); tangente(_e1, suL);
-  _e2.crossVectors(suL, _e1);
-  const [latC, lonC] = latLon(suL), uC = (lonC + 180) / 360;
-  const TU = Math.max(10, Math.round(2 * Math.PI * Rc / 12)), TV = Math.max(10, Math.round(Math.PI * Rc / 12));   // trama di dettaglio: circa 12 m
-  const baseU = Math.floor(uC * TU / 10) * 10, baseV = Math.floor((latC + 90) / 180 * TV / 10) * 10;
-  const P = geoSuolo.attributes.position.array, N = geoSuolo.attributes.normal.array, U = geoSuolo.attributes.uv.array, D = geoSuolo.attributes.dett.array;
-  const cx = suL.x * Rc, cy = suL.y * Rc, cz = suL.z * Rc;
-  let i = 0;
-  const metti = (dist, ang) => {
-    const t = dist / Rc;
-    _dS0.copy(suL).multiplyScalar(Math.cos(t)).addScaledVector(_e1, Math.cos(ang) * Math.sin(t)).addScaledVector(_e2, Math.sin(ang) * Math.sin(t));
-    P[i*3] = _dS0.x * Rc - cx; P[i*3+1] = _dS0.y * Rc - cy; P[i*3+2] = _dS0.z * Rc - cz;
-    N[i*3] = _dS0.x; N[i*3+1] = _dS0.y; N[i*3+2] = _dS0.z;
-    const [lat, lon] = latLon(_dS0);
-    let u = (lon + 180) / 360; u += Math.round(uC - u);
-    const vv = (lat + 90) / 180;
-    U[i*2] = u; U[i*2+1] = vv;
-    D[i*2] = u * TU - baseU; D[i*2+1] = vv * TV - baseV;
-    i++;
-  };
-  metti(0, 0);
-  for (let k = 1; k <= ANELLI; k++){
-    const dist = raggio * Math.pow(k / ANELLI, 2.2);
-    for (let j = 0; j < SETTORI; j++) metti(dist, j / SETTORI * Math.PI * 2);
+  const dC = _suL.length(); _suL.normalize();
+  _sS.copy(posStella()).sub(c.w).applyQuaternion(_qS).normalize();   // la stella, negli assi del corpo
+  let hT = 0;
+  if (suoloA){ const r = raggioPezzo(suoloA, _suL); if (r !== null) hT = r - Rc; }
+  const agl = Math.max(0, dC - Rc - hT), altD = Math.max(0, dC - Rc);
+  const hVis = Math.min(3 * (c.ril ? c.ril.det : 400) + (c.altezze ? 1500 : 0), 0.008 * Rc);   // quanto può essere alta una montagna lontana
+  const raggio = Math.min(Rc * 1.4, 2500000, Math.max(VICINO, 1.3 * Math.sqrt(2 * Rc * (altD + hVis))));
+  const s0 = Math.max(0.4, agl * 0.03);
+  const A = suoloA, lontano = A ? A.suL.distanceTo(_suL) * Rc : Infinity;
+  if (!A || lontano > 0.3 * A.raggio || (lavoroS && lavoroS.P.suL.distanceTo(_suL) * Rc > 0.3 * lavoroS.P.raggio)){   // niente pezzo (o troppo lontano): subito
+    const L = iniziaPezzo(A === pezziSuolo[0] ? pezziSuolo[1] : pezziSuolo[0], c, _suL, raggio, s0, _sS);
+    lavoraPezzo(L, Infinity); usaPezzo(L.P); lavoroS = null; ombreS = null;
+  } else if (!lavoroS && (lontano > 40 + 0.25 * agl || Math.abs(raggio / A.raggio - 1) > 0.15 || A.s0 > 1.6 * s0 || A.s0 < s0 / 3)){
+    lavoroS = iniziaPezzo(A === pezziSuolo[0] ? pezziSuolo[1] : pezziSuolo[0], c, _suL, raggio, s0, _sS);
+    ombreS = null;
   }
-  for (const a of ['position', 'normal', 'uv', 'dett']) geoSuolo.attributes[a].needsUpdate = true;
+  const budget = [3.5, 3, 2.5, 2][QUALITA.livello] || 3;
+  if (lavoroS){ if (lavoraPezzo(lavoroS, budget)){ usaPezzo(lavoroS.P); lavoroS = null; } }
+  else if (suoloA){   // la stella si è spostata: si rifanno le ombre, un pezzo per fotogramma
+    const P = suoloA, n = nVert(P);
+    if (!ombreS && P.sole.angleTo(_sS) > 0.0025){ P.sole.copy(_sS); ombreS = {i: 0}; }
+    if (ombreS){
+      const t0 = performance.now(), i0 = ombreS.i;
+      while (ombreS.i < n && performance.now() - t0 < budget){ const i1 = Math.min(n, ombreS.i + 256); ombreDa(P, ombreS.i, i1); ombreS.i = i1; }
+      const T = P.geo.attributes.terra2;
+      T.updateRange.offset = i0 * 2; T.updateRange.count = (ombreS.i - i0) * 2; T.needsUpdate = true;
+      if (ombreS.i >= n) ombreS = null;
+    }
+  }
+  // dove si vede: il pezzo segue il corpo (che si sposta e gira)
+  const P = suoloA;
+  suolo.position.copy(P.C).applyQuaternion(q).add(c.w);
+  suolo.quaternion.copy(q);
+  // da molto in alto il rilievo disegnato sparisce piano (si vede la sfera con l'immagine del corpo)
+  matSuolo.uniforms.rilK.value = 1 - THREE.MathUtils.smoothstep(altD, 0.04 * Rc, 0.22 * Rc);
 }
 
 // --- il cielo: le stelle vicine una per una (quelle lontane le somma la Via Lattea sfumata) ---
@@ -2358,7 +3461,7 @@ function aggiornaStelle(){   // ogni fotogramma, dopo aver messo la telecamera
   u.yRef.value = ref[1]; u.yCam.value = G[1];
   u.giro.value.setFromMatrix4(_mG.makeRotationFromQuaternion(qF));
   u.dist.value = camera.near * 10;
-  u.forza.value = 0.3 + 0.7 * forzaCielo();   // di giorno restano le più luminose, deboli
+  u.forza.value = 0.04 + 0.96 * forzaCielo();   // di giorno, nel cielo azzurro, quasi spente
   u.px.value = renderer.getPixelRatio();
   u.escludi.value.set(st.G[0] - ref[0], st.G[1] - ref[1], st.G[2] - ref[2]);   // la stella del tuo sistema è già disegnata come sfera
   u.rEscludi.value = 2 * zonaSistema(st) / LY;
@@ -2388,6 +3491,7 @@ function posStella(){   // dove sta nel mondo la stella del sistema in cui sei
 
 // --- luci: la stella del sistema illumina, giorno e notte su pianeti e lune; LOD e terreno vicino dei corpi ---
 const _dirS = new THREE.Vector3(), _colLuce = new THREE.Color();
+let luceQui = 1;
 function luciGalassia(){   // alla fine di disegna, dopo aver messo la telecamera
   const sw = posStella(), st = STELLA;
   if (corpiSistema.length){
@@ -2396,8 +3500,11 @@ function luciGalassia(){   // alla fine di disegna, dopo aver messo la telecamer
     for (const c of corpiSistema){
       if (c.stella) continue;
       if (!c.texVera && nuove < 1 && raggioPixel(c.w, c.raggio) > 4){ texturaVera(c); nuove++; }
+      else if (c.texVera && c.nuvole === undefined && c.ariaU && nuove < 1 && raggioPixel(c.w, c.raggio) > 10){ creaNuvole(c); nuove++; }   // (24 dic) nuvole che si muovono
       if (c.orbita) c.orbita.visible = imp.orbite && camera.position.distanceTo(c.w) > 40 * c.raggio;
     }
+    const fc = 0.06 + 0.94 * forzaCielo();   // (24 dic) nel cielo azzurro di giorno le orbite quasi spariscono
+    for (const c of corpiSistema) if (c.orbita) c.orbita.material.opacity = (c.padreC ? 0.3 : 0.5) * fc;
   }
   ricentraSuolo();
   if (!sistema && !suCorpo) return;   // nel Sistema solare, sulla Terra o in volo: luci come prima
@@ -2420,7 +3527,10 @@ function luciGalassia(){   // alla fine di disegna, dopo aver messo la telecamer
     forza = 1.05 * (1 - 0.85 * fuori) * (st.buco ? 0.4 : 1);
   }
   if (suCorpo) forza *= THREE.MathUtils.smoothstep(su.dot(_dirS), suCorpo.atmosfera ? -0.25 : -0.08, 0.05);   // notte dall'altra parte del corpo
-  sole.intensity = forza;
+  // (24 dic) all'ombra di una montagna o di un cratere il personaggio non prende il sole (cambia piano, senza scatti)
+  const solePieno = suCorpo && suoloDi === suCorpo && suoloA ? ombraPezzo(suoloA, _suL) : 1;
+  luceQui += (solePieno - luceQui) * 0.15;
+  sole.intensity = forza * (0.06 + 0.94 * luceQui);
 }
 
 // --- scritte in basso a destra ---
@@ -2517,12 +3627,37 @@ const pronto = Promise.all([
   const tM = new THREE.Texture(iM); tM.wrapS = THREE.RepeatWrapping; tM.needsUpdate = true;
   matTerra.map = matGlobo.map = tT; matTerra.specularMap = matGlobo.specularMap = tM;
   matTerra.needsUpdate = matGlobo.needsUpdate = true;
-  const tN = new THREE.Texture(iN); tN.needsUpdate = true;
-  matNuvole.alphaMap = tN; matNuvole.needsUpdate = true;
+  const tN = new THREE.Texture(iN); tN.wrapS = THREE.RepeatWrapping; tN.needsUpdate = true;
+  matNuvole.uniforms.mappa.value = tN; uTerra.nuvTex.value = tN;   // (24 dic) le nuvole e la loro ombra sul suolo
   const tL = new THREE.Texture(iL); tL.needsUpdate = true;
   matLuna.uniforms.mappa.value = tL;
   datiTerra = pixel(iT); datiMare = pixel(iM);
 });
+// (24 dic) le immagini vere dei pianeti (Solar System Scope, CC BY 4.0; Plutone: NASA New Horizons), le luci delle città
+// e il rilievo della Terra (NASA): arrivano subito dopo l'inizio, intanto restano quelle disegnate
+const FOTO_PIANETI = {Mercurio: 'IMGX_MERCURIO', Venere: 'IMGX_VENERE_SUOLO', Marte: 'IMGX_MARTE', Giove: 'IMGX_GIOVE', Saturno: 'IMGX_SATURNO',
+                      Urano: 'IMGX_URANO', Nettuno: 'IMGX_NETTUNO', Plutone: 'IMGX_PLUTONE'};
+function texDaImmagine(img){
+  const t = new THREE.Texture(img); t.wrapS = THREE.RepeatWrapping; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true;
+  return t;
+}
+const fotoPronte = pronto.then(() => Promise.all([
+  ...Object.entries(FOTO_PIANETI).map(([nome, b64]) => immagine(b64, 'image/jpeg').then(img => {
+    const c = corpoDi[nome], u = c && c.mesh && c.mesh.material.uniforms;
+    if (!u) return;
+    if (u.mappa.value) u.mappa.value.dispose();
+    u.mappa.value = texDaImmagine(img); c.conFoto = true;
+    if (suoloDi === c) matSuolo.uniforms.mappa.value = u.mappa.value;
+  })),
+  immagine('IMGX_VENERE_NUBI', 'image/jpeg').then(img => { const c = corpoDi.Venere; if (c.nuvoleMesh) c.nuvoleMesh.material.uniforms.mappa.value = texDaImmagine(img); }),
+  immagine('IMGX_SOLE', 'image/jpeg').then(img => { uTexSole.value = texDaImmagine(img); }),
+  immagine('IMGX_LUCI', 'image/jpeg').then(img => { uTerra.luciTerra.value = texDaImmagine(img); }),
+  immagine('IMGX_RILIEVO_TERRA', 'image/jpeg').then(img => {
+    const t = texDaImmagine(img);
+    matTerra.normalMap = matGlobo.normalMap = t; matTerra.normalScale.set(0.8, 0.8); matGlobo.normalScale.set(0.8, 0.8);
+    matTerra.needsUpdate = matGlobo.needsUpdate = true;
+  })
+]));
 
 // latitudine e longitudine (in gradi) di una direzione
 function latLon(v){
@@ -3387,11 +4522,12 @@ function disegna(dt){
     const d = occhio.distanceTo(c.w);
     c.orbita.visible = d > 40 * c.raggio && (!c.terra || d > 200 * R);
   }
+  { const fc = 0.06 + 0.94 * forzaCielo(); for (const c of CORPI) if (c.orbita) c.orbita.material.opacity = (c.padre ? 0.3 : 0.5) * fc; }   // (24 dic) di giorno nel cielo azzurro quasi spente
   sole.target.position.copy(pos);
   const pd = pos.dot(dirSole), inOmbra = pd < 0 && pos.lengthSq() - pd*pd < R*R;
   const giorno = altCam > 7500 ? (inOmbra ? 0 : 1) : THREE.MathUtils.smoothstep(su.dot(dirSole), -0.25, 0.05);
   sole.intensity = 1.05 * giorno;
-  atmosfera.visible = altCam > R * 0.052;
+  atmosfera.visible = true;   // (24 dic) è anche il cielo visto da terra
   matGlobo.depthWrite = altCam > 1000;   // da vicino il globo sta sotto il terreno vicino
   if (!sistema) ricentraVicino(suTerra.copy(pos).normalize());   // terreno vicino della Terra
   nuvole.rotation.y += dt * 0.004;
@@ -4122,6 +5258,7 @@ function aggiornaLOD(){
 function renderizza(){
   aggiornaStelle();   // le stelle della galassia attorno a te, una per una
   aggiornaLOD();
+  aggiornaAria();     // (24 dic) aria, cielo, nuvole e anelli dei pianeti
   if (!inPartita || !doppio){ renderer.render(scene, camera); return; }
   // 1) tutto tranne il personaggio  2) il personaggio, sopra, con una telecamera "da vicino"
   omino.visible = false;
@@ -8982,14 +10119,19 @@ const schedaCorpo = (function(){
     const tex = texturaPianeta(o);
     const mat = new THREE.MeshLambertMaterial(tex ? {map: tex} : {color: new THREE.Color(o.col ? o.col[0] : '#888')});
     perno.add(new THREE.Mesh(sfera(64), mat));
-    if (o.terra && matNuvole.alphaMap){
-      const n = new THREE.Mesh(sfera(48), new THREE.MeshLambertMaterial({color: 0xffffff, alphaMap: matNuvole.alphaMap, transparent: true, opacity: 0.85, depthWrite: false}));
+    const nuvT = matNuvole.alphaMap || (matNuvole.uniforms && matNuvole.uniforms.mappa.value !== TEX_NERA ? matNuvole.uniforms.mappa.value : null);   // (le nuvole della Terra ora sono uno shader)
+    if (o.terra && nuvT){
+      const n = new THREE.Mesh(sfera(48), new THREE.MeshLambertMaterial({color: 0xffffff, alphaMap: nuvT, transparent: true, opacity: 0.85, depthWrite: false}));
       n.scale.setScalar(1.012); perno.add(n);
     }
     let est = 1;
     const anelli = o.anelli === true ? [1.25, 2.3] : Array.isArray(o.anelli) ? [o.anelli[0] / o.rk, o.anelli[1] / o.rk] : o.anelliTenui ? [o.anelliTenui[0] / o.rk, o.anelliTenui[1] / o.rk] : null;
     if (anelli){
       const m = anelloDisegnato(anelli[0], anelli[1], o.col ? (o.col[2] || o.col[0]) : '#ccc', hashStr(o.nome) % 1000 + 5, false);
+      if (m.material.isShaderMaterial){   // gli anelli del gioco hanno luce e ombre calcolate per la scena vera: qui basta l'immagine
+        const t = m.material.uniforms.mappa.value; m.material.dispose();
+        m.material = new THREE.MeshBasicMaterial({map: t, transparent: true, depthWrite: false});
+      }
       if (o.anelliTenui && !o.anelli){ m.material.opacity = 0.2; }
       m.material.side = THREE.DoubleSide;
       perno.add(m); est = anelli[1];
