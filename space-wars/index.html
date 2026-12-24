@@ -32,7 +32,7 @@
   #mappa{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;align-items:center;justify-content:center;gap:22px;z-index:8;color:#fff}
   #mappa h2{margin:0 0 8px;font-size:22px}
   #mappa canvas{border:1px solid rgba(120,170,255,.35);border-radius:10px;cursor:pointer;display:block}
-  #latoMappa{width:250px;font-size:14px;line-height:1.45;max-height:92vh;overflow:auto}
+  #latoMappa{width:250px;font-size:14px;line-height:1.45;max-height:94vh;overflow:auto;padding-right:4px}
   #latoMappa .gruppo{margin:8px 0}
   #latoMappa .luna{display:inline-block;margin:3px 2px;padding:3px 8px;border-radius:12px;background:rgba(255,255,255,.12);cursor:pointer}
   #latoMappa .luna:hover{background:rgba(80,180,255,.35)}
@@ -42,8 +42,9 @@
   #bersaglio .punto{position:absolute;left:-9px;top:-9px;width:18px;height:18px;border-radius:50%;background:#bff0ff;
     box-shadow:0 0 6px 3px #5fd0ff,0 0 18px 8px #1aa8ff,0 0 40px 16px rgba(0,140,255,.6);animation:pulsa 1s infinite alternate}
   #bersaglio.bordo .punto{width:14px;height:14px;left:-7px;top:-7px}
-  #bersaglio .nome{position:absolute;left:16px;top:-9px;color:#9fe0ff;font-weight:bold;font-size:14px;white-space:nowrap;text-shadow:0 0 4px #000,0 0 2px #000}
-  #bersaglio .arrivo{position:absolute;left:16px;top:-27px;color:#e6f8ff;font-weight:bold;font-size:13px;white-space:nowrap;text-shadow:0 0 4px #000,0 0 2px #000}
+  #bersaglio .nome{position:absolute;left:16px;top:-10px;color:#9fe0ff;font-weight:bold;font-size:14px;white-space:nowrap;text-shadow:0 0 4px #000,0 0 2px #000;background:rgba(0,10,25,.6);padding:0 5px;border-radius:4px}
+  #bersaglio .arrivo{position:absolute;left:16px;top:-29px;color:#e6f8ff;font-weight:bold;font-size:13px;white-space:nowrap;text-shadow:0 0 4px #000,0 0 2px #000;background:rgba(0,10,25,.6);padding:0 5px;border-radius:4px}
+  #bersaglio .arrivo:empty{display:none}
   #bersaglio.sinistra .nome,#bersaglio.sinistra .arrivo{left:auto;right:16px;text-align:right}
   @keyframes pulsa{from{transform:scale(.85)}to{transform:scale(1.25)}}
   #posizione{position:fixed;right:12px;bottom:12px;color:#fff;background:rgba(0,0,0,.45);padding:6px 12px;border-radius:8px;font-size:14px;line-height:1.45;pointer-events:none;text-align:right}
@@ -109,14 +110,14 @@
 <div id="avviso"></div>
 <div id="bersaglio"><div class="punto"></div><div class="arrivo"></div><div class="nome"></div></div>
 <div id="mappa">
-  <div><h2>Sistema solare</h2><canvas id="cvMappa"></canvas></div>
+  <div><h2 id="titoloMappa">Sistema solare</h2><canvas id="cvMappa"></canvas></div>
   <div id="latoMappa">
-    Clicca un pianeta (o il Sole) sulla mappa: nello spazio comparirà un <b style="color:#5fd0ff">puntino azzurro</b> che ti mostra dove si trova.<br><br>
-    <b>Lune</b> (clicca per sceglierle):
-    <div id="listaLune"></div>
-    <br><span id="arrivoObiettivo"></span>Segnale su: <b id="nomeObiettivo"></b>
+    <span id="arrivoObiettivo"></span>Segnale su: <b id="nomeObiettivo"></b>
     <button class="secondario" id="bSpegni">Spegni il segnale</button>
     <button id="bChiudiMappa">Torna al gioco (M)</button>
+    <div class="nota" id="notaMappa">Clicca un pianeta (o il Sole) sulla mappa: nello spazio comparirà un <b style="color:#5fd0ff">puntino azzurro</b> che ti mostra dove si trova.</div>
+    <div class="gruppo"><b>Lune</b> (clicca per sceglierle):</div>
+    <div id="listaLune"></div>
     <div class="nota">Le distanze sulla mappa sono "schiacciate" per farci stare tutto. Nel gioco sono in proporzione vera.</div>
   </div>
 </div>
@@ -384,10 +385,10 @@ const CORPI = [
   {nome:'Venere', rk:6051.8, polo:[272.76, 67.16], kep:[0.72333566, 0.00677672, 3.39467605, 181.97909950, 131.60246718, 76.67984255, 0.00000390, -0.00004107, -0.00078890, 58517.81538729, 0.00268329, -0.27769418], col:['#e9d6a6','#d4b77e','#f3e6c4'], stile:'bande'},
   {nome:'Terra', rk:6371, kep:[1.00000261, 0.01671123, -0.00001531, 100.46457166, 102.93768193, 0, 0.00000562, -0.00004392, -0.01294668, 35999.37244981, 0.32327364, 0], terra:true},
   {nome:'Marte', rk:3389.5, polo:[317.68, 52.89], kep:[1.52371034, 0.09339410, 1.84969142, -4.55343205, -23.94362959, 49.55953891, 0.00001847, 0.00007882, -0.00813131, 19140.30268499, 0.44441088, -0.29257343], col:['#b8582f','#7f3a20','#d58050'], stile:'macchie', poli:true},
-  {nome:'Giove', rk:69911, polo:[268.06, 64.50], kep:[5.20288700, 0.04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909, -0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106], col:['#d9c3a0','#a8784e','#f0e6d4','#c09060'], stile:'bande', macchia:true},
+  {nome:'Giove', rk:69911, anelliTenui:[92000, 226000], polo:[268.06, 64.50], kep:[5.20288700, 0.04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909, -0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106], col:['#d9c3a0','#a8784e','#f0e6d4','#c09060'], stile:'bande', macchia:true},
   {nome:'Saturno', rk:58232, polo:[40.59, 83.54], kep:[9.53667594, 0.05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448, -0.00125060, -0.00050991, 0.00193609, 1222.49362201, -0.41897216, -0.28867794], col:['#e3cf9a','#c8ad72','#efe2bc'], stile:'bande', anelli:[74500, 140600]},
-  {nome:'Urano', rk:25362, polo:[77.31, 15.18], kep:[19.18916464, 0.04725744, 0.77263783, 313.23810451, 170.95427630, 74.01692503, -0.00196176, -0.00004397, -0.00242939, 428.48202785, 0.40805281, 0.04240589], col:['#a6dce4','#94ccd6','#b8e8ee'], stile:'liscio'},
-  {nome:'Nettuno', rk:24622, polo:[299.50, 42.96], kep:[30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574, 0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.00508664], col:['#3d63d8','#2c4bb0','#5a80e8'], stile:'bande'},
+  {nome:'Urano', rk:25362, anelliTenui:[37500, 52000], polo:[77.31, 15.18], kep:[19.18916464, 0.04725744, 0.77263783, 313.23810451, 170.95427630, 74.01692503, -0.00196176, -0.00004397, -0.00242939, 428.48202785, 0.40805281, 0.04240589], col:['#a6dce4','#94ccd6','#b8e8ee'], stile:'liscio'},
+  {nome:'Nettuno', rk:24622, anelliTenui:[40000, 63500], polo:[299.50, 42.96], kep:[30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574, 0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.00508664], col:['#3d63d8','#2c4bb0','#5a80e8'], stile:'bande'},
   {nome:'Luna', padre:'Terra', rk:1737.4, ak:384400, per:27.321661, foto:true, luna:true},
   {nome:'Phobos', padre:'Marte', rk:11.08, ak:9376, per:0.31891023, L0:215.2, col:['#76685a','#5a4e44'], stile:'crateri'},
   {nome:'Deimos', padre:'Marte', rk:6.2, ak:23463, per:1.26244, L0:259.3, col:['#8a7a6a','#6a5c50'], stile:'crateri'},
@@ -414,7 +415,21 @@ const CORPI = [
   {nome:'Caronte', padre:'Plutone', rk:606, ak:19591, per:6.3872304, L0:0, col:['#8e8984','#6a625d','#a8a39d'], stile:'crateri'},
   {nome:'Haumea', rk:798, kep:kepDa(43.11114302, 0.19330864, 28.208493, 121.785165, 240.466081, 224.127609, 0.003481927848), col:['#dedad2','#bbb6ac','#f0ede8'], stile:'liscio', nano:true},
   {nome:'Makemake', rk:715, kep:kepDa(45.62050913, 0.15760493, 29.022639, 79.324596, 297.047911, 170.626554, 0.003198629087), col:['#b88a68','#946a50','#d2a888'], stile:'macchie', nano:true},
-  {nome:'Eris', rk:1163, kep:kepDa(67.88045741, 0.43926391, 43.977847, 35.984537, 150.866354, 212.062924, 0.001762328780), col:['#e6e4df','#cdcac4','#f5f3ef'], stile:'liscio', nano:true}
+  {nome:'Eris', rk:1163, kep:kepDa(67.88045741, 0.43926391, 43.977847, 35.984537, 150.866354, 212.062924, 0.001762328780), col:['#e6e4df','#cdcac4','#f5f3ef'], stile:'liscio', nano:true},
+  // 24 dic (controllo del gioco): lune e asteroidi che mancavano. In fondo all'elenco, così gli altri corpi restano uguali.
+  // Misure e periodi veri (NASA/JPL); L0 delle lune piccole inventati. Febe gira al contrario, nel piano dell'eclittica.
+  {nome:'Amaltea', padre:'Giove', rk:83.5, ak:181366, per:0.49817943, L0:120, col:['#8a4a36','#a8644a','#6e3a2a'], stile:'crateri'},
+  {nome:'Iperione', padre:'Saturno', rk:135, ak:1481010, per:21.276609, L0:300, col:['#b8a88e','#8e7e66'], stile:'crateri'},
+  {nome:'Febe', padre:'Saturno', rk:106.5, ak:12947780, per:-550.564636, L0:40, piano:[270, 66.560708], inc:5.1, col:['#3c3a38','#2c2a28','#4e4b48'], stile:'crateri'},
+  {nome:'Puck', padre:'Urano', rk:81, ak:86004, per:0.76183287, L0:30, col:['#6c6a68','#545250'], stile:'crateri'},
+  {nome:'Proteo', padre:'Nettuno', rk:210, ak:117647, per:1.12231477, L0:100, col:['#5e5a56','#46423e'], stile:'crateri'},
+  {nome:'Nereide', padre:'Nettuno', rk:170, ak:5513818, per:360.13619, L0:200, inc:7.09, col:['#a4a09a','#7e7a74'], stile:'crateri'},
+  {nome:'Notte', padre:'Plutone', rk:19, ak:48694, per:24.85463, L0:80, col:['#e8e6e2','#c8c6c2'], stile:'liscio'},
+  {nome:'Idra', padre:'Plutone', rk:25, ak:64738, per:38.20177, L0:250, col:['#eceae6','#cfcdc9'], stile:'liscio'},
+  // i tre asteroidi più grandi dopo Cerere (fascia tra Marte e Giove), elementi JPL portati al 25/12/2026
+  {nome:'Vesta', rk:262.7, polo:[309.03, 42.23], kep:kepDa(2.361210930693959, 0.08832828997246957, 7.134622054675508, 103.904308659809, 149.8717483228352, 137.623093, 0.271645113047), col:['#9a9590','#7a7570','#b8b3ae'], stile:'crateri', asteroide:true},
+  {nome:'Pallade', rk:256, kep:kepDa(2.770127481405055, 0.2302291418027128, 34.92583508111117, 172.9188058415808, 310.8728944588669, 297.126606, 0.213773781782), col:['#6e6c68','#585652','#86837e'], stile:'crateri', asteroide:true},
+  {nome:'Igea', rk:216.5, kep:kepDa(3.139943146104073, 0.1110224699444766, 3.831824852338094, 283.1735822202232, 312.4833682032628, 287.748536, 0.177141940203), col:['#45433f','#36342f','#57544f'], stile:'crateri', asteroide:true}
 ];
 // elementi di un corpo minore (all'epoca 25/12/2026) trasformati nel formato della tabella JPL
 function kepDa(a, e, i, nodo, argPeri, M, n){
@@ -831,29 +846,53 @@ CORPI.forEach((c, i) => {
   c.mesh = new THREE.Mesh(sfera(seg), mat);
   c.mesh.scale.setScalar(c.raggio);
   scene.add(c.mesh);
-  if (c.anelli){
+  const an = c.anelli || c.anelliTenui;   // anelliTenui: Giove, Urano, Nettuno (nelle mappe resta il simbolo degli anelli solo per Saturno)
+  if (an){
     // anelli con le misure vere, in km dal centro di Saturno: C (tenue), B (il più luminoso), divisione di Cassini,
-    // A con le divisioni di Encke e di Keeler, e il sottile anello F
-    const i0 = c.anelli[0] / c.rk, i1 = c.anelli[1] / c.rk;
+    // A con le divisioni di Encke e di Keeler, e il sottile anello F.
+    // 24 dic (controllo del gioco): anche Giove, Urano e Nettuno hanno i loro anelli veri, molto più tenui e scuri
+    const i0 = an[0] / c.rk, i1 = an[1] / c.rk;
     const g = new THREE.RingGeometry(i0, i1, 256, 1);
     const p = g.attributes.position, uv = g.attributes.uv;
     for (let k = 0; k < p.count; k++){ const d = Math.hypot(p.getX(k), p.getY(k)); uv.setXY(k, (d - i0) / (i1 - i0), 0.5); }
     g.rotateX(-Math.PI / 2);
-    const NA = 1024, cv = document.createElement('canvas'); cv.width = NA; cv.height = 4;
-    const x = cv.getContext('2d'), rnd = generatore(99);
+    const NA = c.nome === 'Saturno' ? 1024 : 2048, cv = document.createElement('canvas'); cv.width = NA; cv.height = 4;
+    const x = cv.getContext('2d'), rnd = generatore(c.nome === 'Saturno' ? 99 : 99 + i);
+    const kmPx = (an[1] - an[0]) / NA;
+    const stretto = (km, centro, largo, a) => Math.abs(km - centro) < Math.max(largo, kmPx) / 2 ? a : 0;   // anello sottile (almeno 1 pixel)
+    const tinta = {Saturno: [1, 0.93, 0.8], Giove: [1, 0.84, 0.68], Urano: [0.95, 0.96, 1], Nettuno: [1, 0.94, 0.88]}[c.nome];
     for (let k = 0; k < NA; k++){
-      const km = c.anelli[0] + (k + 0.5) / NA * (c.anelli[1] - c.anelli[0]);
+      const km = an[0] + (k + 0.5) / NA * (an[1] - an[0]);
       let a = 0, l = 210;
-      if (km < 74658) a = 0;
-      else if (km < 92000){ a = 0.1 + 0.2 * (km - 74658) / 17342; l = 160; }                                  // anello C
-      else if (km < 117580){ a = 0.78 + 0.17 * Math.sin((km - 92000) / 25580 * Math.PI); l = 228; }          // anello B
-      else if (km < 122170){ a = 0.05; l = 170; }                                                             // divisione di Cassini
-      else if (km < 136775){ a = Math.abs(km - 133589) < 165 || Math.abs(km - 136505) < 25 ? 0.03 : 0.55; l = 208; }   // anello A
-      else if (Math.abs(km - 140180) < 120){ a = 0.4; l = 215; }                                              // anello F
+      if (c.nome === 'Giove'){   // alone, anello principale, anelli "di garza" di Amaltea e di Tebe
+        if (km < 122500){ a = 0.04 + 0.08 * (km - 92000) / 30500; l = 150; }
+        else if (km < 129000){ a = 0.3 + 0.12 * (km - 122500) / 6500; l = 170; }
+        else if (km < 181350){ a = 0.07 * (1 - (km - 129000) / 52350) + 0.02; l = 140; }
+        else { a = 0.03 * (1 - (km - 181350) / 44650) + 0.008; l = 130; }
+      } else if (c.nome === 'Urano'){   // 13 anelli: ζ (polvere), 6, 5, 4, α, β, η, γ, δ, λ, ε (il più largo e luminoso)
+        if (km < 41350) a = 0.035, l = 120;
+        a = Math.max(a, stretto(km, 41837, 1.5, 0.5), stretto(km, 42234, 2, 0.5), stretto(km, 42571, 2.5, 0.55), stretto(km, 44718, 7, 0.75),
+                     stretto(km, 45661, 8, 0.75), stretto(km, 47176, 2, 0.5), stretto(km, 47627, 3, 0.6), stretto(km, 48300, 6, 0.7),
+                     stretto(km, 50023, 2, 0.45), stretto(km, 51149, 58, 0.95));
+        if (a > 0.04) l = 150;
+      } else if (c.nome === 'Nettuno'){   // Galle (largo e tenue), Le Verrier, Lassell, Arago, Adams
+        if (km > 40900 && km < 42900){ a = 0.07; l = 130; }
+        else if (km > 53200 && km < 57200){ a = 0.04; l = 130; }
+        a = Math.max(a, stretto(km, 53200, 113, 0.55), stretto(km, 57200, 100, 0.3), stretto(km, 62932, 50, 0.65));
+        if (a > 0.1) l = 160;
+      } else {
+        if (km < 74658) a = 0;
+        else if (km < 92000){ a = 0.1 + 0.2 * (km - 74658) / 17342; l = 160; }                                  // anello C
+        else if (km < 117580){ a = 0.78 + 0.17 * Math.sin((km - 92000) / 25580 * Math.PI); l = 228; }          // anello B
+        else if (km < 122170){ a = 0.05; l = 170; }                                                             // divisione di Cassini
+        else if (km < 136775){ a = Math.abs(km - 133589) < 165 || Math.abs(km - 136505) < 25 ? 0.03 : 0.55; l = 208; }   // anello A
+        else if (Math.abs(km - 140180) < 120){ a = 0.4; l = 215; }                                              // anello F
+      }
       a *= 0.85 + rnd() * 0.3; l += (rnd() - 0.5) * 26;
-      x.fillStyle = `rgba(${l | 0},${l * 0.93 | 0},${l * 0.8 | 0},${Math.min(1, a).toFixed(3)})`; x.fillRect(k, 0, 1, 4);
+      x.fillStyle = `rgba(${l * tinta[0] | 0},${l * tinta[1] | 0},${l * tinta[2] | 0},${Math.min(1, a).toFixed(3)})`; x.fillRect(k, 0, 1, 4);
     }
-    const anello = new THREE.Mesh(g, new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv), transparent:true, side:THREE.DoubleSide, depthWrite:false}));
+    // gli anelli tenui (polvere) aggiungono solo un po' di luce: non scuriscono quello che c'è dietro
+    const anello = new THREE.Mesh(g, new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv), transparent:true, side:THREE.DoubleSide, depthWrite:false, blending: c.anelliTenui ? THREE.AdditiveBlending : THREE.NormalBlending}));
     c.mesh.add(anello);
   }
 });
@@ -1660,7 +1699,8 @@ function pianetiDi(st){
   const G_VERA = {Sole:274, Mercurio:3.7, Venere:8.87, Terra:9.81, Marte:3.72, Giove:24.79, Saturno:10.44, Urano:8.69, Nettuno:11.15, Luna:1.62,
     Phobos:0.0057, Deimos:0.003, Io:1.796, Europa:1.314, Ganimede:1.428, Callisto:1.235, Mimas:0.064, Encelado:0.113, Teti:0.146, Dione:0.232,
     Rea:0.264, Titano:1.352, Giapeto:0.223, Miranda:0.079, Ariel:0.269, Umbriel:0.2, Titania:0.379, Oberon:0.346, Tritone:0.779,
-    Cerere:0.28, Plutone:0.62, Caronte:0.288, Haumea:0.401, Makemake:0.5, Eris:0.82};
+    Cerere:0.28, Plutone:0.62, Caronte:0.288, Haumea:0.401, Makemake:0.5, Eris:0.82,
+    Amaltea:0.02, Iperione:0.019, Febe:0.042, Puck:0.028, Proteo:0.07, Nereide:0.072, Notte:0.012, Idra:0.01, Vesta:0.25, Pallade:0.21, Igea:0.091};
   const ARIA = {Venere:[1,0.85,0.55], Marte:[1,0.62,0.42], Titano:[1,0.66,0.32]};
   for (const c of CORPI){
     c.gravita = G_VERA[c.nome] || 0.3;
@@ -1736,7 +1776,8 @@ function corpoStella(st){   // la stella del sistema, come corpo (sfera luminosa
   const c = {nome: st.nome, stella: true, eStella: st, suaStella: st, raggio: st.raggio, r: st.raggio / R, col: [cssColore(st.col)],
              w: new THREE.Vector3(), wPrev: new THREE.Vector3(), q: new THREE.Quaternion(), zona: 50 * st.raggio, atterrabile: false,
              gravita: 274 * st.massa / Math.pow(st.raggio / RAGGIO_SOLE, 2), attivo: true};
-  c.mesh = new THREE.Mesh(sfera(st.buco ? 96 : 192), new THREE.MeshBasicMaterial({color: st.buco ? 0x000000 : new THREE.Color(st.col[0], st.col[1], st.col[2]).multiplyScalar(1.15)}));
+  // stelle rosse e arancioni col loro colore pieno (moltiplicato per 1,15 diventavano quasi bianche); le altre come prima
+  c.mesh = new THREE.Mesh(sfera(st.buco ? 96 : 192), new THREE.MeshBasicMaterial({color: st.buco ? 0x000000 : new THREE.Color(st.col[0], st.col[1], st.col[2]).multiplyScalar(st.col[1] < 0.75 ? 0.95 : 1.15)}));
   c.mesh.scale.setScalar(st.raggio);
   if (st.buco) c.mesh.add(anelloDisegnato(1.6, 9, '#ffb060', 7, true));
   gruppoSistema.add(c.mesh);
@@ -2377,8 +2418,10 @@ function luciGalassia(){   // alla fine di disegna, dopo aver messo la telecamer
     const dc = camera.position.distanceTo(sw), dist = 19000 * cielo.scale.x, k = Math.max(0.17 * (1 - fuori), 9 * st.raggio / dc) * (st.buco ? 0.4 : 1);
     bagliore.position.copy(sw).sub(camera.position).multiplyScalar(dist / dc).add(camera.position);
     bagliore.scale.setScalar(dist * k);
-    bagliore.material.color.copy(_colLuce);
-    bagliore.visible = k > 0.002;
+    // il bagliore ha il colore vero della stella (prima era schiarito verso il bianco e, sommato alla sfera, le stelle
+    // rosse come Betelgeuse o Proxima sembravano gialle); il buco nero da vicino niente bagliore sopra: deve restare nero
+    bagliore.material.color.setRGB(st.col[0], st.col[1], st.col[2]).multiplyScalar(st.col[1] < 0.75 ? 0.55 : 1);
+    bagliore.visible = k > 0.002 && !(st.buco && 9 * st.raggio / dc > 0.04);
     uSoleV.value.copy(sw).applyMatrix4(camera.matrixWorldInverse);
     forza = 1.05 * (1 - 0.85 * fuori) * (st.buco ? 0.4 : 1);
   }
@@ -2391,7 +2434,7 @@ function pianetiTesto(st){ const n = pianetiDi(st).filter(c => !c.padreC).length
 function descrizioneCorpo(c){
   if (c.suaStella && NOMI_TIPO_PIANETA[c.tipo] && !c.padreC) return NOMI_TIPO_PIANETA[c.tipo] + (c.aspetto !== undefined ? ', aspetto ' + numIt(c.aspetto + 1, 0) + ' di ' + numIt(ASPETTI_PER_TIPO, 0) : '');
   if (c.padreC || c.luna || c.padre) return 'luna';
-  return c.nano ? 'pianeta nano' : 'pianeta';
+  return c.asteroide ? 'asteroide' : c.nano ? 'pianeta nano' : 'pianeta';
 }
 function quotaTesto(a){ return a < 1 ? '0 m' : a < 1000 ? Math.round(a) + ' m' : numIt(a / 1000, 1) + ' km'; }
 // l'avviso in basso al centro non deve coprire il riquadro della posizione in basso a destra:
@@ -3162,6 +3205,8 @@ function scegli(c){
   disegnaMappa();
 }
 function disegnaMappa(){
+  if (sistema && !sistema.sole) return disegnaMappaSistema();   // in un altro sistema la mappa M mostra quello (24 dic)
+  testiMappa('Sistema solare', 'Clicca un pianeta (o il Sole) sulla mappa', 'sole');
   const lato = Math.min(innerWidth - 300, innerHeight - 110, 760);
   cvMappa.width = cvMappa.height = lato;
   const g = cvMappa.getContext('2d'), cx = lato / 2, cy = lato / 2, max = lato / 2 - 30;
@@ -3173,7 +3218,7 @@ function disegnaMappa(){
   g.lineWidth = 1;
   for (const c of CORPI){
     if (c.padre || !c.dist) continue;
-    g.strokeStyle = obiettivo === c ? 'rgba(80,190,255,.9)' : c.nano ? 'rgba(160,160,200,.28)' : 'rgba(110,160,255,.35)';
+    g.strokeStyle = obiettivo === c ? 'rgba(80,190,255,.9)' : c.nano || c.asteroide ? 'rgba(160,160,200,.28)' : 'rgba(110,160,255,.35)';
     const pa = c.orbita.geometry.attributes.position;   // l'orbita vera (un'ellisse), vista dall'alto
     g.beginPath();
     for (let k = 0; k < pa.count; k += 8){
@@ -3182,10 +3227,19 @@ function disegnaMappa(){
     }
     g.closePath(); g.stroke();
   }
+  // la fascia degli asteroidi (tra Marte e Giove) e la fascia di Kuiper (oltre Nettuno), come strisce tenui
+  g.font = '12px Segoe UI, Arial'; g.textAlign = 'center';
+  for (const [d0, d1, nome, col] of [[2.1, 3.3, 'Fascia degli asteroidi', '170,150,120'], [30, 50, 'Fascia di Kuiper', '140,160,200']]){
+    const r0 = scala(d0 * UA), r1 = scala(d1 * UA);
+    g.fillStyle = `rgba(${col},.13)`; g.beginPath(); g.arc(cx, cy, r1, 0, Math.PI * 2); g.arc(cx, cy, r0, 0, Math.PI * 2, true); g.fill();
+    g.fillStyle = `rgba(${col},.75)`; g.fillText(nome, cx, cy + (r0 + r1) / 2 + 4);
+  }
   g.fillStyle = '#ffd860'; g.shadowColor = '#ffb000'; g.shadowBlur = 18;
   g.beginPath(); g.arc(cx, cy, 9, 0, Math.PI * 2); g.fill(); g.shadowBlur = 0;
   puntiMappa.push({c: SOLE, x: cx, y: cy});
   g.font = '13px Segoe UI, Arial'; g.textAlign = 'center';
+  if (obiettivo === SOLE){ g.strokeStyle = '#39b6ff'; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, 15, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1; }
+  g.fillStyle = '#ffe9a8'; g.fillText('Sole', cx, cy - 15);
   for (const c of CORPI){
     if (c.padre || c.sole) continue;
     // posizione vista dal Sole, in coordinate locali della Terra rispetto al piano delle orbite
@@ -3201,14 +3255,12 @@ function disegnaMappa(){
   }
   // dove sei tu
   const tu = pos.clone().sub(SOLE.w).applyQuaternion(qF.clone().multiply(qEG).invert());   // anche fuori dal Sistema solare
-  const dt = Math.hypot(tu.x, tu.z), kt = dt > 0 ? scala(dt) / dt : 0;
-  const tx = cx + tu.x * kt, ty = cy + tu.z * kt;
-  g.strokeStyle = '#ffd24a'; g.lineWidth = 2; g.beginPath(); g.arc(tx, ty, 6, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1;
-  g.fillStyle = '#ffd24a'; g.fillText('TU', tx, ty + 20);
+  const dt = Math.hypot(tu.x, tu.z);
+  disegnaTuMappa(g, cx, cy, max, tu.x, tu.z, dt > 0 ? scala(dt) : 0);
   // elenco delle lune
   const lista = document.getElementById('listaLune');
-  if (!lista.dataset.fatto){
-    lista.dataset.fatto = 1;
+  if (lista.dataset.fatto !== 'sole'){
+    lista.dataset.fatto = 'sole';
     let html = '';
     for (const p of CORPI.filter(c => !c.padre && !c.sole)){
       const lune = CORPI.filter(c => c.padreC === p);
@@ -3227,6 +3279,99 @@ cvMappa.onclick = e => {
   for (const p of puntiMappa){ const d = Math.hypot(p.x - x, p.y - y); if (d < dBest){ dBest = d; best = p.c; } }
   if (best) scegli(best);
 };
+// titolo e scritte della mappa M (Sistema solare o il sistema in cui sei)
+function testiMappa(titolo, clicca, chi){
+  const t = document.getElementById('titoloMappa');
+  if (t.dataset.chi === chi) return;
+  t.dataset.chi = chi; t.textContent = titolo;
+  document.getElementById('notaMappa').innerHTML = clicca + ': nello spazio comparirà un <b style="color:#5fd0ff">puntino azzurro</b> che ti mostra dove si trova.';
+}
+// "TU" sulla mappa M: se sei fuori dalla mappa (lontano, tra le stelle) resta sul bordo dalla tua parte, con una freccia
+function disegnaTuMappa(g, cx, cy, max, x, z, r){
+  const d = Math.hypot(x, z), fuori = r > max + 22, k = d > 0 ? Math.min(r, max + 22) / d : 0;
+  const tx = cx + x * k, ty = cy + z * k;
+  g.strokeStyle = '#ffd24a'; g.fillStyle = '#ffd24a'; g.lineWidth = 2;
+  if (fuori){
+    const a = Math.atan2(z, x);
+    g.beginPath(); g.moveTo(tx + Math.cos(a) * 9, ty + Math.sin(a) * 9);
+    g.lineTo(tx + Math.cos(a + 2.5) * 8, ty + Math.sin(a + 2.5) * 8); g.lineTo(tx + Math.cos(a - 2.5) * 8, ty + Math.sin(a - 2.5) * 8); g.closePath(); g.fill();
+    g.fillText('TU (più lontano)', Math.max(cx - max + 30, Math.min(cx + max - 30, tx)), ty + (ty > cy ? -14 : 22));
+  } else {
+    g.beginPath(); g.arc(tx, ty, 6, 0, Math.PI * 2); g.stroke();
+    g.fillText('TU', tx, ty + 20);
+  }
+  g.lineWidth = 1;
+}
+// un pianeta, una luna o la stella di un sistema della galassia come destinazione (come nella mappa G: {nome, raggio, gal, suaStella, w})
+function destinazioneSistema(o, st){
+  const v = new THREE.Vector3();
+  return {nome: o.nome, gal: o, suaStella: st, raggio: o === st ? st.raggio : o.raggio, get w(){ return o === st ? mondoDaG(st.G, v) : posMondo(o, v); }};
+}
+// la mappa M quando sei nel sistema di un'altra stella: la stella, i suoi pianeti sulle loro orbite, le lune nell'elenco
+function disegnaMappaSistema(){
+  const st = sistema, pianeti = pianetiDi(st).filter(c => !c.padreC);
+  testiMappa('Sistema di ' + st.nome, st.buco ? 'Clicca il buco nero sulla mappa' : 'Clicca un pianeta (o la stella) sulla mappa', st.id);
+  const lato = Math.min(innerWidth - 300, innerHeight - 110, 760);
+  cvMappa.width = cvMappa.height = lato;
+  const g = cvMappa.getContext('2d'), cx = lato / 2, cy = lato / 2, max = lato / 2 - 30;
+  g.fillStyle = '#02040a'; g.fillRect(0, 0, lato, lato);
+  const dMax = pianeti.length ? pianeti[pianeti.length - 1].dist * 1.05 : 10 * st.raggio, d0 = pianeti.length ? pianeti[0].dist * 0.6 : st.raggio;
+  const scala = d => max * (0.12 + 0.88 * Math.log(1 + d / d0) / Math.log(1 + dMax / d0));
+  const eDest = o => !!obiettivo && obiettivo.gal === o;
+  puntiMappa.length = 0;
+  g.lineWidth = 1;
+  for (const c of pianeti){
+    g.strokeStyle = eDest(c) ? 'rgba(80,190,255,.9)' : 'rgba(110,160,255,.35)';
+    g.beginPath(); g.arc(cx, cy, scala(c.dist), 0, Math.PI * 2); g.stroke();
+  }
+  // la stella (o il buco nero, col suo disco di gas)
+  const col = cssColore(st.col);
+  if (st.buco){
+    g.strokeStyle = '#ffb060'; g.lineWidth = 4; g.beginPath(); g.arc(cx, cy, 13, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1;
+    g.fillStyle = '#000'; g.beginPath(); g.arc(cx, cy, 9, 0, Math.PI * 2); g.fill();
+  } else {
+    g.fillStyle = col; g.shadowColor = col; g.shadowBlur = 18;
+    g.beginPath(); g.arc(cx, cy, 10, 0, Math.PI * 2); g.fill(); g.shadowBlur = 0;
+  }
+  const dStella = destinazioneSistema(st, st);
+  puntiMappa.push({c: dStella, x: cx, y: cy});
+  g.font = '13px Segoe UI, Arial'; g.textAlign = 'center';
+  if (eDest(st)){ g.strokeStyle = '#39b6ff'; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, 17, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1; }
+  g.fillStyle = '#ffe9a8'; g.fillText(st.nome, cx, cy - 18);
+  const v = new THREE.Vector3();
+  for (const c of pianeti){
+    relOrbita(c, tempoGiorni, v);   // assi della galassia: il piano delle orbite è X-Z
+    const d = c.dist, k = scala(d) / d, x = cx + v.x * k, y = cy + v.z * k;
+    const rp = Math.max(3, Math.min(9, 3 + Math.log2(c.r * 4 + 1) * 1.6));
+    g.fillStyle = c.col[0];
+    g.beginPath(); g.arc(x, y, rp, 0, Math.PI * 2); g.fill();
+    if (c.anelli){ g.strokeStyle = c.col[2] || '#e8d8a8'; g.beginPath(); g.ellipse(x, y, rp * 2, rp * 0.7, -0.4, 0, Math.PI * 2); g.stroke(); }
+    if (eDest(c)){ g.strokeStyle = '#39b6ff'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, rp + 6, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1; }
+    g.fillStyle = '#dfe8ff'; g.fillText(c.nome.slice(st.nome.length + 1), x, y - rp - 6);   // solo la lettera (b, c, d...)
+    puntiMappa.push({c: destinazioneSistema(c, st), x, y});
+  }
+  if (!pianeti.length){ g.fillStyle = '#9aa8c8'; g.fillText(st.buco ? 'Attorno al buco nero non ci sono pianeti' : 'Questa stella non ha pianeti', cx, cy + 46); }
+  // dove sei tu (anni luce dalla stella -> metri, nel piano della galassia)
+  const G = gDaMondo(pos, [0, 0, 0]), x = (G[0] - st.G[0]) * LY, z = (G[2] - st.G[2]) * LY, dt = Math.hypot(x, z);
+  disegnaTuMappa(g, cx, cy, max, x, z, dt > 0 ? scala(dt) : 0);
+  // elenco delle lune, pianeta per pianeta
+  const lista = document.getElementById('listaLune');
+  if (lista.dataset.fatto !== st.id){
+    lista.dataset.fatto = st.id;
+    const tutti = pianetiDi(st), per = {};
+    let html = '';
+    for (const p of pianeti){
+      const lune = tutti.filter(c => c.padreC === p);
+      if (!lune.length) continue;
+      html += `<div class="gruppo"><b>${p.nome}</b><br>` + lune.map(l => `<span class="luna" data-n="${l.nome}">${l.nome.slice(p.nome.length + 1)}</span>`).join(' ') + '</div>';
+      for (const l of lune) per[l.nome] = l;
+    }
+    lista.innerHTML = html || '<div class="nota">Nessuna luna in questo sistema.</div>';
+    lista.querySelectorAll('.luna').forEach(s => s.onclick = () => scegli(destinazioneSistema(per[s.dataset.n], st)));
+  }
+  lista.querySelectorAll('.luna').forEach(s => s.classList.toggle('scelta', !!obiettivo && obiettivo.nome === s.dataset.n));
+  document.getElementById('nomeObiettivo').textContent = obiettivo ? obiettivo.nome + ' · ' + distanzaTesto(Math.max(0, pos.distanceTo(obiettivo.w) - obiettivo.raggio)) : 'nessuno';
+}
 document.getElementById('bSpegni').onclick = () => scegli(null);
 document.getElementById('bChiudiMappa').onclick = chiudiMappa;
 // il puntino azzurro: sta sopra al pianeta scelto; se è fuori dallo schermo, sta sul bordo dalla sua parte
@@ -3501,7 +3646,8 @@ function sferaCome(base, n, cache, dett){
 // luminosità come la misurano gli astronomi (magnitudine): conta quanta luce della stella il corpo riflette verso di te
 const ALBEDO = {Mercurio:0.14, Venere:0.69, Terra:0.43, Marte:0.17, Giove:0.54, Saturno:0.5, Urano:0.49, Nettuno:0.44, Luna:0.12,
   Phobos:0.07, Deimos:0.07, Io:0.63, Europa:0.67, Ganimede:0.43, Callisto:0.22, Mimas:0.96, Encelado:1, Teti:1, Dione:0.99, Rea:0.95, Titano:0.22, Giapeto:0.3,
-  Miranda:0.32, Ariel:0.53, Umbriel:0.26, Titania:0.35, Oberon:0.31, Tritone:0.76, Cerere:0.09, Plutone:0.52, Caronte:0.37, Eris:0.96, Haumea:0.8, Makemake:0.8};
+  Miranda:0.32, Ariel:0.53, Umbriel:0.26, Titania:0.35, Oberon:0.31, Tritone:0.76, Cerere:0.09, Plutone:0.52, Caronte:0.37, Eris:0.96, Haumea:0.8, Makemake:0.8,
+  Amaltea:0.09, Iperione:0.3, Febe:0.06, Puck:0.1, Proteo:0.1, Nereide:0.16, Notte:0.56, Idra:0.83, Vesta:0.42, Pallade:0.16, Igea:0.07};
 const _l1 = new THREE.Vector3(), _l2 = new THREE.Vector3();
 function magnitudine(w, raggio, albedo, luce, lumStella){
   _l1.copy(luce).sub(w); _l2.copy(camera.position).sub(w);
@@ -3573,7 +3719,9 @@ function lodTerra(soglia){
   const coperto = inPartita && hCam < R && raggioVicino > 1.1 * (orizzonte + spost) + 2000;
   if (!lontana && !coperto) globo.geometry = sferaCome(geoTerra, latiPer(rpx, geoTerra.parameters.widthSegments), geoGlobi, true);
   mostraLOD(globo, !lontana && !coperto);
-  if (!lontana) nuvole.geometry = sferaCome(nuvoleBase, latiPer(raggioPixel(centro, nuvoleBase.parameters.radius), nuvoleBase.parameters.widthSegments), geoNuvole);
+  // con pochi lati le facce piatte delle nuvole scendono di chilometri: quando c'è il terreno vicino (rpx > 25) lo toccherebbero
+  // e si vedrebbero buchi tondi a griglia nelle nuvole (24 dic, controllo del gioco). Con almeno 192 lati restano sopra.
+  if (!lontana) nuvole.geometry = sferaCome(nuvoleBase, Math.max(rpx > 25 ? 192 : 0, latiPer(raggioPixel(centro, nuvoleBase.parameters.radius), nuvoleBase.parameters.widthSegments)), geoNuvole);
   mostraLOD(nuvole, !lontana);
   mostraLOD(atmosfera, rpx > soglia * 3);
   mostraLOD(vicino, rpx > 25);
@@ -4625,7 +4773,7 @@ let mappaGalAperta = false;
     if (CORPI.includes(o)){
       if (o.sole) return 'la nostra stella';
       if (o.padre) return 'luna di ' + o.padre;
-      return o.terra ? 'casa nostra' : o.nano ? 'pianeta nano del Sistema solare' : 'pianeta del Sistema solare';
+      return o.terra ? 'casa nostra' : o.asteroide ? 'asteroide del Sistema solare' : o.nano ? 'pianeta nano del Sistema solare' : 'pianeta del Sistema solare';
     }
     if (o === st){
       const n = st.buco ? 0 : D.pianetiDi(st).filter(c => !c.padreN).length;
@@ -4677,7 +4825,8 @@ let mappaGalAperta = false;
       const w = g.measureText(e.testo).width, r = [e.x - w / 2 - 2, e.y - 12, e.x + w / 2 + 2, e.y + 3];
       if (e.pr < 15 && messe.some(m => r[0] < m[2] && r[2] > m[0] && r[1] < m[3] && r[3] > m[1])) continue;
       messe.push(r);
-      g.fillStyle = 'rgba(0,0,0,.55)'; g.fillText(e.testo, e.x + 1, e.y + 1);
+      // contorno scuro: si leggono anche sopra il centro chiaro della galassia (prima il nome di Sagittarius A* quasi spariva)
+      g.lineWidth = 3; g.lineJoin = 'round'; g.strokeStyle = 'rgba(0,0,0,.75)'; g.strokeText(e.testo, e.x, e.y);
       g.fillStyle = e.col; g.fillText(e.testo, e.x, e.y);
       if (++n > 140) break;
     }
