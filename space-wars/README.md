@@ -1,6 +1,6 @@
 # Space wars
 
-Gioco nello spazio in 3D (un solo file HTML, funziona anche offline): Terra e sistema solare in misure vere, Via Lattea con stelle e pianeti da visitare, mappa della galassia (tasto G), tempo stimato di arrivo, atterraggi e passeggiate su pianeti e lune.
+Gioco nello spazio in 3D (un solo file HTML, funziona anche offline): Terra e sistema solare in misure vere, Via Lattea con stelle e pianeti da visitare, mappa della galassia (tasto G), tempo stimato di arrivo, atterraggi e passeggiate su pianeti e lune, da 6 a 12 pianeti per sistema con aspetti sempre diversi, grandezze uniche, teletrasporto (tasto T) e 28 galassie vere da visitare (Andromeda, Nubi di Magellano, M87...).
 
 **Gioca:** https://ricbec15.github.io/city-manager/space-wars/
 

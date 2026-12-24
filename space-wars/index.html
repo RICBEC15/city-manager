@@ -626,6 +626,188 @@ function texturaCorpo(c, seme){
   const t = new THREE.CanvasTexture(cv); t.wrapS = THREE.RepeatWrapping;
   return t;
 }
+// ---------- Aspetto dei pianeti generati (24 dic): ognuno diverso, mai uguale a un altro ----------
+// 7 tipi x 20.715 aspetti = 145.005 aspetti, lo stesso numero per ogni tipo. L'aspetto (dal nome del pianeta) sceglie
+// colori, quanto mare, foreste, deserti, montagne, crateri, ghiaccio ai poli...; dove stanno mari, monti e crateri viene
+// invece dal nome stesso, quindi anche due pianeti con lo stesso aspetto non sono mai uguali.
+// Abitabili (pianeti con oceani): mari, spiagge, pianure, foreste, deserti, montagne con la neve, ghiaccio ai poli.
+// Tutti gli altri: pianure, montagne e crateri (più lava, dune, crepe nel ghiaccio a seconda del tipo).
+// Solo l'immagine della superficie: niente strutture. Si disegna una volta sola, quando il pianeta si vede bene.
+const TIPI_ASPETTO = ['lava', 'deserto', 'roccioso', 'oceano', 'gassoso', 'ghiacciato', 'ghiaccio'], ASPETTI_PER_TIPO = 20715;
+const ASPETTI_TOTALI = TIPI_ASPETTO.length * ASPETTI_PER_TIPO;
+function aspettoDi(c){ return hashStr(c.nome + '|aspetto') % ASPETTI_PER_TIPO; }
+const _direzioniTex = {};
+function direzioniTex(W, H){   // per ogni pixel dell'immagine, il punto della sfera (come le coordinate uv di THREE.SphereGeometry)
+  const k = W + 'x' + H;
+  if (_direzioniTex[k]) return _direzioniTex[k];
+  const d = new Float32Array(W * H * 3);
+  for (let y = 0; y < H; y++){
+    const th = (y + 0.5) / H * Math.PI, st = Math.sin(th), ct = Math.cos(th);
+    for (let x = 0; x < W; x++){
+      const u = (x + 0.5) / W * 2 * Math.PI, i = (y * W + x) * 3;
+      d[i] = -Math.cos(u) * st; d[i + 1] = ct; d[i + 2] = Math.sin(u) * st;
+    }
+  }
+  return (_direzioniTex[k] = d);
+}
+function rumoreDi(seme){   // rumore liscio in 3D (sempre uguale per lo stesso seme): fbm(x, y, z, ottave) tra 0 e 1
+  const rnd = generatore(seme), P = new Uint8Array(512), V = new Float32Array(256);
+  for (let i = 0; i < 256; i++){ P[i] = i; V[i] = rnd(); }
+  for (let i = 255; i > 0; i--){ const j = Math.floor(rnd() * (i + 1)), t = P[i]; P[i] = P[j]; P[j] = t; }
+  for (let i = 0; i < 256; i++) P[i + 256] = P[i];
+  const n = (x, y, z) => {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+    const xf = x - xi, yf = y - yi, zf = z - zi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+    const X = xi & 255, Y = yi & 255, Z = zi & 255;
+    const a = P[X] + Y, aa = P[a] + Z, ab = P[a + 1] + Z, b = P[X + 1] + Y, ba = P[b] + Z, bb = P[b + 1] + Z;
+    const x1 = V[P[aa]] + u * (V[P[ba]] - V[P[aa]]), x2 = V[P[ab]] + u * (V[P[bb]] - V[P[ab]]);
+    const x3 = V[P[aa + 1]] + u * (V[P[ba + 1]] - V[P[aa + 1]]), x4 = V[P[ab + 1]] + u * (V[P[bb + 1]] - V[P[ab + 1]]);
+    const y1 = x1 + v * (x2 - x1), y2 = x3 + v * (x4 - x3);
+    return y1 + w * (y2 - y1);
+  };
+  return (x, y, z, ott) => {
+    let s = 0, a = 0.5, t = 0;
+    for (let k = 0; k < ott; k++){ s += a * n(x, y, z); t += a; a *= 0.5; x = x * 2.03 + 17.1; y = y * 2.03 + 3.7; z = z * 2.03 + 9.3; }
+    return s / t;
+  };
+}
+function texturaGenerata(c){
+  const tipo = c.tipo, gas = tipo === 'gassoso' || tipo === 'ghiacciato', abitabile = tipo === 'oceano';
+  const W = c.r < 0.12 && !gas ? 256 : 512, H = W / 2, N = W * H, D = direzioniTex(W, H);
+  const asp = aspettoDi(c), rv = generatore(hashStr('aspetto ' + tipo + ' ' + asp)); rv(); rv();   // i valori dell'aspetto numero asp
+  const fbm = rumoreDi(hashStr(c.nome + '|forma'));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'), img = g.createImageData(W, H), px = img.data;
+  const tc = new THREE.Color(), rgb = s => { tc.setStyle(s); return [tc.r * 255, tc.g * 255, tc.b * 255]; };
+  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const hsl = (h, s, l) => { tc.setHSL((((h % 360) + 360) % 360) / 360, s, l); return [tc.r * 255, tc.g * 255, tc.b * 255]; };
+  const varia = (col, k) => { const f = 0.8 + rv() * 0.4; return [col[0] * f + (rv() - 0.5) * k, col[1] * f + (rv() - 0.5) * k, col[2] * f + (rv() - 0.5) * k]; };
+  const cl = v => v < 0 ? 0 : v > 1 ? 1 : v, ss = (a, b, v) => { const t = cl((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+  if (gas){   // giganti: bande mosse dal vento, qualche tempesta
+    const pal = c.col.map(s => varia(rgb(s), 30)), nb = 6 + Math.floor(rv() * 18), turb = 0.1 + rv() * 0.7, contrasto = tipo === 'ghiacciato' ? 0.25 + rv() * 0.3 : 0.6 + rv() * 0.4;
+    const fase = rv() * 10, f2 = 2 + rv() * 4;
+    for (let i = 0; i < N; i++){
+      const x = D[i * 3], y = D[i * 3 + 1], z = D[i * 3 + 2];
+      const w = fbm(x * f2, y * f2 * 3, z * f2, 4) - 0.5;
+      let b = (y * 0.5 + 0.5) * nb + fase + w * turb * 3;
+      const k = Math.floor(b), t = b - k, a = pal[((k % pal.length) + pal.length) % pal.length], bb = pal[(((k + 1) % pal.length) + pal.length) % pal.length];
+      let col = mix(a, bb, ss(0.3, 0.7, t)), m = (col[0] + col[1] + col[2]) / 3;
+      col = mix([m, m, m], col, 0.6 + 0.4 * contrasto);
+      const s = 1 + (fbm(x * 9, y * 30, z * 9, 2) - 0.5) * 0.35 * contrasto;
+      px[i * 4] = col[0] * s; px[i * 4 + 1] = col[1] * s; px[i * 4 + 2] = col[2] * s; px[i * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    const nt = c.macchia ? 1 + Math.floor(rv() * 3) : Math.floor(rv() * 3);
+    for (let k = 0; k < nt; k++){   // tempeste ovali
+      const cx = rv() * W, cy = H * (0.25 + rv() * 0.5), rw = W * (0.008 + rv() * 0.035), col = varia(rgb(k === 0 && c.macchia ? '#b5583a' : c.col[2] || c.col[0]), 40);
+      g.globalAlpha = 0.75; g.fillStyle = `rgb(${col.map(v => Math.max(0, Math.min(255, v)) | 0).join(',')})`;
+      for (const dx of [0, -W, W]){ g.beginPath(); g.ellipse(cx + dx, cy, rw, rw * (0.45 + rv() * 0.2), 0, 0, Math.PI * 2); g.fill(); }
+    }
+    g.globalAlpha = 1;
+    const t = new THREE.CanvasTexture(cv); t.wrapS = THREE.RepeatWrapping; t.userData = {aspetto: asp};
+    c.aspetto = asp; return t;
+  }
+  // pianeti solidi: altezza del terreno (continenti + catene di montagne + crateri)
+  const Hs = new Float32Array(N), Q = new Float32Array(N);
+  const fc = 1.2 + rv() * 1.6, montagne = 0.3 + rv() * 0.9, fm = 2.5 + rv() * 3, o = rv() * 50;
+  for (let i = 0; i < N; i++){
+    const x = D[i * 3], y = D[i * 3 + 1], z = D[i * 3 + 2];
+    const e = (fbm(x * fc + o, y * fc, z * fc, 6) - 0.5) * 2.4;
+    const r = 1 - Math.abs(2 * fbm(x * fm, y * fm + o, z * fm, 4) - 1);
+    Hs[i] = e + montagne * r * r * r * (0.25 + 0.75 * cl(e + 0.6));
+    Q[i] = fbm(x * 2.2 + 40, y * 2.2, z * 2.2 - o, 3);
+  }
+  // crateri: quanti dipende dal tipo e dall'aspetto (i pianeti abitabili ne hanno pochi, consumati)
+  const nCr = abitabile ? Math.floor(rv() * 12) : tipo === 'lava' ? Math.floor(rv() * 40) : tipo === 'deserto' ? 20 + Math.floor(rv() * 150) : 60 + Math.floor(rv() * 400);
+  const prof = abitabile ? 0.15 : 0.35 + rv() * 0.5, crr = generatore(hashStr(c.nome + '|crateri'));
+  for (let k = 0; k < nCr; k++){
+    const cz = 2 * crr() - 1, ca = crr() * 2 * Math.PI, sz = Math.sqrt(1 - cz * cz);
+    const cx = Math.cos(ca) * sz, cy = cz, czz = Math.sin(ca) * sz;   // centro (y = nord)
+    const rho = 0.006 + Math.pow(crr(), 5) * 0.22, est = rho * 1.6, dep = prof * (0.6 + crr() * 0.6);
+    const th = Math.acos(cy), y0 = Math.max(0, Math.floor((th - est) / Math.PI * H)), y1 = Math.min(H - 1, Math.ceil((th + est) / Math.PI * H));
+    const cosE = Math.cos(est);
+    for (let y = y0; y <= y1; y++){
+      const st = Math.sin((y + 0.5) / H * Math.PI);
+      let x0 = 0, x1 = W - 1;
+      if (st > Math.sin(est) * 1.05){
+        const u = Math.atan2(czz, -cx), du = Math.asin(Math.min(1, Math.sin(est) / st));
+        x0 = Math.floor((u - du) / (2 * Math.PI) * W) - 1; x1 = Math.ceil((u + du) / (2 * Math.PI) * W) + 1;
+      }
+      for (let xx = x0; xx <= x1; xx++){
+        const x = ((xx % W) + W) % W, i = y * W + x;
+        const dt = D[i * 3] * cx + D[i * 3 + 1] * cy + D[i * 3 + 2] * czz;
+        if (dt < cosE) continue;
+        const d = Math.acos(Math.min(1, dt)) / rho;
+        Hs[i] += d < 1 ? -dep * (1 - d * d) * 0.8 + dep * 0.25 * d ** 6 : dep * 0.25 * Math.exp(-(((d - 1) / 0.22) ** 2));
+      }
+    }
+  }
+  const campione = []; for (let i = 0; i < N; i += 97) campione.push(Hs[i]); campione.sort((a, b) => a - b);
+  const quota = f => campione[Math.min(campione.length - 1, Math.floor(f * campione.length))];   // altezza sotto la quale sta la frazione f della superficie
+  const hMax = campione[campione.length - 1];
+  // colori, a seconda del tipo
+  const base = rgb(c.col[0]), scuro = rgb(c.col[1] || c.col[0]), chiaro = rgb(c.col[2] || c.col[0]);
+  const P = {};
+  if (abitabile){
+    P.mare = quota(0.3 + rv() * 0.55);           // quanto mare: dal 30% all'85% della superficie
+    const hm = 205 + (rv() - 0.5) * 40;
+    P.fondo = hsl(hm + 10, 0.6 + rv() * 0.3, 0.08 + rv() * 0.05); P.basso = hsl(hm - 10 + rv() * 15, 0.5 + rv() * 0.3, 0.25 + rv() * 0.1);
+    const alieno = rv() < 0.3, hv = alieno ? [160, 175, 290, 20, 45, 330][Math.floor(rv() * 6)] : 85 + rv() * 45;
+    P.prato = hsl(hv, 0.4 + rv() * 0.3, 0.35 + rv() * 0.1); P.bosco = hsl(hv + 10, 0.45 + rv() * 0.3, 0.16 + rv() * 0.08);
+    P.giungla = hsl(hv + 20, 0.55 + rv() * 0.3, 0.13 + rv() * 0.06); P.savana = hsl(45 + rv() * 20, 0.35 + rv() * 0.2, 0.45 + rv() * 0.1);
+    P.deserto = hsl(25 + rv() * 25, 0.4 + rv() * 0.3, 0.55 + rv() * 0.12); P.spiaggia = hsl(40 + rv() * 10, 0.4, 0.7);
+    P.roccia = hsl(20 + rv() * 20, 0.12 + rv() * 0.15, 0.32 + rv() * 0.12); P.tundra = hsl(60 + rv() * 30, 0.15, 0.4);
+    P.caldo = (rv() - 0.5) * 0.4; P.umido = (rv() - 0.5) * 0.3; P.polo = 0.9 + rv() * 0.09;
+  } else {
+    const grigio = v => { const m = (v[0] + v[1] + v[2]) / 3; return mix([m, m, m], v, 0.55 + rv() * 0.35); };   // rocce meno colorate
+    P.basso = grigio(varia(scuro, 25)); P.medio = grigio(varia(base, 25)); P.alto = grigio(varia(chiaro, 25));
+    P.liv = quota(0.2 + rv() * 0.45);            // fin dove arrivano le pianure scure
+    if (tipo === 'lava'){ P.lava = hsl(10 + rv() * 30, 1, 0.45 + rv() * 0.1); P.caldoLava = hsl(40 + rv() * 15, 1, 0.65); P.quanta = 0.9 + rv() * 0.07; P.laghi = quota(0.02 + rv() * 0.12);
+                          P.basso = hsl(rv() * 40, 0.15 + rv() * 0.2, 0.06 + rv() * 0.06); P.medio = hsl(rv() * 40, 0.1 + rv() * 0.2, 0.14 + rv() * 0.08); P.alto = hsl(rv() * 40, 0.1, 0.3 + rv() * 0.1); }
+    if (tipo === 'ghiaccio'){ P.crepe = hsl(rv() < 0.5 ? 20 + rv() * 20 : 200 + rv() * 30, 0.35 + rv() * 0.3, 0.3 + rv() * 0.15); P.quanta = 0.9 + rv() * 0.07; }
+    if (tipo === 'deserto'){ P.dune = 20 + rv() * 60; }
+    P.polo = tipo === 'ghiaccio' || tipo === 'lava' ? 2 : rv() < 0.3 ? 0.88 + rv() * 0.09 : 2;
+  }
+  const rilievo = 1.2 + rv() * 1.5;
+  for (let y = 0, i = 0; y < H; y++){
+    const yu = y > 0 ? -W : 0, yd = y < H - 1 ? W : 0;
+    for (let x = 0; x < W; x++, i++){
+      const xl = x > 0 ? i - 1 : i + W - 1, xr = x < W - 1 ? i + 1 : i - W + 1;
+      const h = Hs[i], q = Q[i], lat = Math.abs(D[i * 3 + 1]);
+      let col, ombra = true;
+      if (abitabile){
+        const a = (h - P.mare) / (hMax - P.mare), temp = 1 - lat * lat * 0.85 - Math.max(0, a) * 0.55 + P.caldo, um = q + P.umido;
+        if (a < 0){ col = mix(P.basso, P.fondo, ss(0, 0.35, -a)); ombra = false; if (temp < 0.05) { col = mix(col, [235, 242, 250], 0.85); ombra = true; } }
+        else if (temp < 0.08 || lat > P.polo) col = [238, 242, 248];
+        else if (a < 0.025) col = P.spiaggia;
+        else {
+          let v;
+          if (um < 0.4) v = temp > 0.5 ? P.deserto : mix(P.tundra, P.savana, ss(0.2, 0.5, temp));
+          else if (um < 0.5) v = mix(temp > 0.5 ? P.savana : P.tundra, P.prato, ss(0.4, 0.5, um));
+          else if (um < 0.58) v = mix(P.prato, P.bosco, ss(0.5, 0.58, um));
+          else v = mix(P.bosco, P.giungla, ss(0.3, 0.7, temp));
+          if (temp < 0.3) v = mix(P.tundra, v, ss(0.1, 0.3, temp));
+          col = mix(v, P.roccia, ss(0.35, 0.6, a));                    // montagne
+          if (a > 0.55) col = mix(col, [240, 244, 250], ss(0.7 - temp * 0.2, 0.85 - temp * 0.2, a));   // neve sulle cime
+        }
+      } else {
+        col = h < P.liv ? mix(P.basso, P.medio, ss(P.liv - 0.25, P.liv, h)) : mix(P.medio, P.alto, ss(P.liv + 0.2, P.liv + 0.9, h));
+        if (tipo === 'deserto'){ const du = Math.sin((D[i * 3] * 0.7 + D[i * 3 + 2]) * P.dune + q * 25) * 0.06 * (h < P.liv + 0.3 ? 1 : 0); col = [col[0] * (1 + du), col[1] * (1 + du), col[2] * (1 + du)]; }
+        if (tipo === 'lava'){ const l = 1 - Math.abs(2 * q - 1); if (l > P.quanta || h < P.laghi){ col = mix(P.lava, P.caldoLava, cl((l - P.quanta) * 8)); ombra = false; } }
+        if (tipo === 'ghiaccio'){ const l = 1 - Math.abs(2 * q - 1); if (l > P.quanta) col = mix(col, P.crepe, ss(P.quanta, 1, l)); }
+        if (lat > P.polo) col = mix(col, [236, 240, 246], ss(P.polo, P.polo + 0.05, lat));
+      }
+      let s = 1;
+      if (ombra){ s = 1 + ((Hs[xl] - Hs[xr]) + (Hs[i + yu] - Hs[i + yd])) * rilievo * W / 512; s = s < 0.7 ? 0.7 : s > 1.25 ? 1.25 : s; }
+      px[i * 4] = col[0] * s; px[i * 4 + 1] = col[1] * s; px[i * 4 + 2] = col[2] * s; px[i * 4 + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = THREE.RepeatWrapping; t.userData = {aspetto: asp};
+  c.aspetto = asp;
+  return t;
+}
 const sfere = {};
 function sfera(n){ return sfere[n] || (sfere[n] = new THREE.SphereGeometry(1, n, n / 2)); }
 const matLuna = materialeCorpo(null);
@@ -797,6 +979,236 @@ function hash3(a, b, c){
 }
 function hashStr(s){ let h = 2166136261; for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) % 2147483646 + 1; }
 
+// --- le altre galassie (24 dic): solo quelle vere e conosciute, con posizione, distanza, grandezza e forma vere ---
+// Ognuna ha le sue stelle generate (e quindi i suoi pianeti e lune, tutti diversi, su cui si atterra come nella Via Lattea):
+// la loro densità si somma a quella della Via Lattea in densita(), quindi celle, sistemi, sistemi visitati, mappa G
+// e teletrasporto funzionano uguali dappertutto. Nel cielo si vedono come macchie di luce (Andromeda dalla Terra, ecc.).
+//   GALASSIE: {nome, corto, c (centro, anni luce), e1/e2 (piano del disco), n (asse), tipo, N (stelle), R (raggio, al), rb, ...}
+//   densAltre(x, y, z, giovani), galassiaDi(G) (null = Via Lattea), ingressoGalassia(g) (una stella dove arrivare), alTesto(al)
+// i = inclinazione (0 = la vediamo di faccia), pa = angolo dell'asse lungo nel cielo (gradi, da nord verso est).
+const GALASSIE = (function(){
+  const lista = [
+    // nome, nome corto, AR (ore), dec (gradi), distanza (al), tipo, stelle, raggio (al), i, pa, altro
+    ['Grande Nube di Magellano', 'Grande Nube', 5.3928, -69.756, 163000, 'irregolare', 3e10, 16000, 35, 170, {descr: 'galassia irregolare compagna della Via Lattea, si vede a occhio nudo dall\'emisfero sud'}],
+    ['Piccola Nube di Magellano', 'Piccola Nube', 0.8789, -72.829, 200000, 'irregolare', 3e9, 9500, 60, 45, {descr: 'galassia nana irregolare compagna della Via Lattea'}],
+    ['Galassia nana del Sagittario', 'Sagittario', 18.922, -30.545, 65000, 'nana', 1e8, 5000, 75, 104, {descr: 'galassia nana che la Via Lattea sta inghiottendo', q: 0.4}],
+    ['Galassia nana dell\'Orsa Minore', 'Orsa Minore', 15.152, 67.223, 200000, 'nana', 3e6, 1000, 55, 50, {}],
+    ['Galassia nana del Dragone', 'Dragone', 17.3368, 57.915, 260000, 'nana', 3e6, 1400, 50, 89, {}],
+    ['Galassia nana dello Scultore', 'Scultore nana', 1.0025, -33.709, 290000, 'nana', 5e6, 1500, 40, 99, {}],
+    ['Galassia nana del Sestante', 'Sestante', 10.2175, -1.614, 280000, 'nana', 2e6, 2000, 50, 56, {}],
+    ['Galassia nana della Carena', 'Carena', 6.6935, -50.966, 330000, 'nana', 1e6, 1100, 50, 65, {}],
+    ['Galassia nana della Fornace', 'Fornace', 2.6665, -34.449, 460000, 'nana', 4e7, 3300, 40, 41, {}],
+    ['Leo II', 'Leo II', 11.2247, 22.154, 690000, 'nana', 1e6, 900, 20, 12, {}],
+    ['Leo I', 'Leo I', 10.1411, 12.306, 820000, 'nana', 2e7, 1700, 50, 79, {}],
+    ['Galassia di Barnard (NGC 6822)', 'Barnard', 19.7491, -14.789, 1600000, 'irregolare', 5e8, 3500, 50, 10, {}],
+    ['Galassia di Andromeda (M31)', 'Andromeda', 0.7123, 41.269, 2537000, 'spirale', 1e12, 76000, 77, 38,
+      {descr: 'la grande galassia a spirale più vicina, si vede a occhio nudo dalla Terra', bulbo: 0.3, passo: 10, buco: ['M31*', 1.4e8]}],
+    ['M32', 'M32', 0.7116, 40.865, 2490000, 'ellittica', 3e9, 3300, 30, 170, {descr: 'piccola galassia ellittica compagna di Andromeda'}],
+    ['M110', 'M110', 0.6728, 41.685, 2690000, 'ellittica', 1e10, 8500, 55, 165, {descr: 'galassia ellittica nana compagna di Andromeda', q: 0.5}],
+    ['NGC 185', 'NGC 185', 0.6494, 48.337, 2080000, 'ellittica', 1e9, 4000, 40, 35, {descr: 'galassia ellittica nana compagna di Andromeda'}],
+    ['NGC 147', 'NGC 147', 0.5534, 48.508, 2530000, 'ellittica', 1e9, 5000, 55, 25, {descr: 'galassia ellittica nana compagna di Andromeda'}],
+    ['IC 1613', 'IC 1613', 1.0800, 2.117, 2380000, 'irregolare', 1e8, 6000, 40, 50, {}],
+    ['Galassia del Triangolo (M33)', 'Triangolo', 1.5639, 30.660, 2730000, 'spirale', 4e10, 30500, 54, 23,
+      {descr: 'galassia a spirale, la terza più grande del Gruppo Locale', bulbo: 0.04, passo: 20}],
+    ['Galassia WLM', 'WLM', 0.0328, -15.461, 3040000, 'irregolare', 5e7, 4000, 70, 4, {}],
+    ['Galassia dello Scultore (NGC 253)', 'NGC 253', 0.7925, -25.288, 11400000, 'spirale', 1e11, 45000, 76, 52, {bulbo: 0.12, passo: 14}],
+    ['Galassia di Bode (M81)', 'Bode', 9.9259, 69.065, 11800000, 'spirale', 2.5e11, 45000, 59, 157, {bulbo: 0.35, passo: 14, buco: ['M81*', 7e7]}],
+    ['Galassia Sigaro (M82)', 'Sigaro', 9.9313, 69.681, 11400000, 'irregolare', 3e10, 18500, 80, 65, {descr: 'galassia in cui nascono stelle a un ritmo altissimo', giov: 4}],
+    ['Centaurus A (NGC 5128)', 'Centaurus A', 13.4243, -43.019, 12000000, 'lenticolare', 1e11, 30000, 60, 35, {bulbo: 0.6, buco: ['Centaurus A*', 5.5e7]}],
+    ['Galassia Girandola (M101)', 'Girandola', 14.0535, 54.349, 20900000, 'spirale', 1e12, 85000, 18, 39, {bulbo: 0.05, passo: 25}],
+    ['Galassia Vortice (M51)', 'Vortice', 13.4980, 47.195, 23000000, 'spirale', 1.6e11, 38000, 20, 163, {bulbo: 0.1, passo: 20}],
+    ['Galassia Sombrero (M104)', 'Sombrero', 12.6665, -11.623, 31100000, 'lenticolare', 1e11, 25000, 84, 90, {bulbo: 0.55}],
+    ['M87 (Virgo A)', 'M87', 12.5137, 12.391, 53500000, 'ellittica', 1e12, 66000, 20, 155,
+      {descr: 'galassia ellittica gigante: al centro c\'è il primo buco nero fotografato', q: 0.85, buco: ['M87*', 6.5e9]}]
+  ];
+  const NOMI_TIPO = {spirale: 'galassia a spirale', irregolare: 'galassia irregolare', ellittica: 'galassia ellittica',
+                     nana: 'galassia nana sferoidale', lenticolare: 'galassia lenticolare'};
+  const rot = e => MAT_EQ_G.map(r => r[0] * e[0] + r[1] * e[1] + r[2] * e[2]);
+  const croce = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  return lista.map(([nome, corto, ra, dec, d, tipo, N, R, inc, pa, x], k) => {
+    const a = ra * 15 * GRADI, de = dec * GRADI;
+    // direzione, nord ed est nel cielo (coordinate equatoriali), poi asse lungo e asse del disco
+    const s = [Math.cos(de) * Math.cos(a), Math.cos(de) * Math.sin(a), Math.sin(de)];
+    const nord = [-Math.sin(de) * Math.cos(a), -Math.sin(de) * Math.sin(a), Math.cos(de)], est = [-Math.sin(a), Math.cos(a), 0];
+    const P = pa * GRADI, I = inc * GRADI;
+    const m = [0, 1, 2].map(q => Math.cos(P) * nord[q] + Math.sin(P) * est[q]);
+    const kk = croce(s, m);
+    const n = [0, 1, 2].map(q => Math.cos(I) * s[q] + Math.sin(I) * kk[q]);
+    const e1 = rot(m), nG = rot(n), e2 = croce(nG, e1), sG = rot(s);
+    const g = {nome, corto, tipo, descrTipo: NOMI_TIPO[tipo], descr: x.descr || NOMI_TIPO[tipo], N, R, dist: d, k,
+               c: [SOLE_G[0] + sG[0] * d, SOLE_G[1] + sG[1] * d, SOLE_G[2] + sG[2] * d], e1, e2, n: nG,
+               rb: 1.6 * R, disco: tipo === 'spirale' || tipo === 'irregolare' || tipo === 'lenticolare'};
+    g.rb2 = g.rb * g.rb;
+    g.fase = (hashStr(nome) % 6283) / 1000;
+    if (g.disco){
+      g.Rd = R / (tipo === 'irregolare' ? 3.5 : 4.5);
+      g.hz = g.Rd * (tipo === 'irregolare' ? 0.25 : tipo === 'lenticolare' ? 0.12 : 0.09);
+      const fb = x.bulbo || 0;
+      g.sig = g.Rd * (tipo === 'lenticolare' ? 0.5 : 0.3);
+      g.tanP = tipo === 'spirale' ? Math.tan((x.passo || 14) * GRADI) : tipo === 'irregolare' ? Math.tan(35 * GRADI) : 0;
+      g.bracci = tipo === 'irregolare' ? 1 : 2;
+      g.giov = x.giov || (tipo === 'irregolare' ? 2 : tipo === 'lenticolare' ? 0.15 : 1);
+      g.rhoD = (1 - fb) * N / (2 * Math.PI * g.Rd * g.Rd * 2 * g.hz * 0.9);
+      g.rhoB = fb * N / (Math.pow(2 * Math.PI, 1.5) * Math.pow(g.sig, 3) / 2);
+    } else {
+      g.a = R / 4; g.q = x.q || (tipo === 'nana' ? 0.6 : 0.7);
+      g.rhoE = N / (8 * Math.PI * Math.pow(g.a, 3) * g.q);
+    }
+    if (x.buco) g.buco = {nome: x.buco[0], massa: x.buco[1]};
+    return g;
+  });
+})();
+// stelle per anno luce cubo di una galassia, nelle sue coordinate (u, v nel piano del disco, w lungo l'asse)
+function densLocale(g, u, v, w, giovani){
+  if (g.disco){
+    const R = Math.hypot(u, v);
+    let br = 0.9, gi = 0.47;
+    if (g.tanP){
+      const c = 0.5 + 0.5 * Math.cos(g.bracci * (Math.atan2(v, u) - Math.log((R + 1) / g.Rd) / g.tanP) + g.fase), c3 = c * c * c;
+      br = 0.4 + 1.6 * c3; gi = 1.5 * c3;
+    }
+    let d = giovani ? g.rhoD * g.giov * gi * Math.exp(-R / g.Rd - Math.abs(w) / (0.3 * g.hz))
+                    : g.rhoD * br * Math.exp(-R / g.Rd - Math.abs(w) / g.hz);
+    if (R > g.R) d *= Math.exp(-(R - g.R) / (0.05 * g.R));
+    if (!giovani && g.rhoB) d += g.rhoB * Math.exp(-(R * R + 4 * w * w) / (2 * g.sig * g.sig));
+    return d;
+  }
+  if (giovani) return 0;
+  return g.rhoE * Math.exp(-Math.sqrt(u * u + v * v + w * w / (g.q * g.q)) / g.a);
+}
+function densGal(g, dx, dy, dz, giovani){
+  return densLocale(g, dx * g.e1[0] + dy * g.e1[1] + dz * g.e1[2], dx * g.e2[0] + dy * g.e2[1] + dz * g.e2[2],
+                    dx * g.n[0] + dy * g.n[1] + dz * g.n[2], giovani);
+}
+function densAltre(x, y, z, giovani){   // la somma di tutte le altre galassie in quel punto (0 lontano da tutte)
+  let s = 0;
+  for (const g of GALASSIE){
+    const dx = x - g.c[0], dy = y - g.c[1], dz = z - g.c[2];
+    if (dx * dx + dy * dy + dz * dz > g.rb2) continue;
+    s += densGal(g, dx, dy, dz, giovani);
+  }
+  return s;
+}
+// la luce delle stelle (come nel cielo calcolato dalla scheda video): per abituare l'occhio dentro un'altra galassia
+function luceAltre(x, y, z){
+  let s = 0;
+  for (const g of GALASSIE){
+    const dx = x - g.c[0], dy = y - g.c[1], dz = z - g.c[2];
+    if (dx * dx + dy * dy + dz * dz > g.rb2) continue;
+    if (!g.disco){ s += 0.4 * densGal(g, dx, dy, dz, 0); continue; }
+    const u = dx * g.e1[0] + dy * g.e1[1] + dz * g.e1[2], v = dx * g.e2[0] + dy * g.e2[1] + dz * g.e2[2], w = dx * g.n[0] + dy * g.n[1] + dz * g.n[2];
+    const R = Math.hypot(u, v);
+    s += densLocale(g, u, v, w, 1) + (densLocale(g, u, v, w, 0) - g.rhoB * Math.exp(-(R * R + 4 * w * w) / (2 * g.sig * g.sig)) * 0.6);
+  }
+  return 0.3 * s;   // come nel cielo: la polvere ne ferma una parte
+}
+function galassiaDi(G){   // in quale altra galassia si trova un punto (null = nella Via Lattea o tra le galassie)
+  let best = null, bq = 1;
+  for (const g of GALASSIE){ const q = distG(G, g.c) / g.rb; if (q < bq){ bq = q; best = g; } }
+  return best;
+}
+function distanzaCentri(G){   // distanza dal centro della galassia più vicina (anche la Via Lattea)
+  let d = Math.hypot(G[0], G[1], G[2]);
+  for (const g of GALASSIE) d = Math.min(d, distG(G, g.c));
+  return d;
+}
+function alTesto(al){
+  if (al >= 1e6) return numIt(al / 1e6, al < 1e7 ? 2 : 1) + ' milioni di anni luce';
+  return numIt(al, al < 10 ? 1 : 0) + (al >= 0.95 && al < 1.05 ? ' anno luce' : ' anni luce');
+}
+// stelle luminosissime (giganti blu, supergiganti) delle altre galassie: si aggiungono alle celle da 2000 anni luce
+const FRAZ_E_ALTRE = 4e-7 * 0.9 / 0.140625;
+function giovaniAltre(i, j, k, L){
+  const x0 = i * L, y0 = j * L, z0 = k * L, NS = 5;
+  let media = 0, mx = 0;
+  for (const g of GALASSIE){
+    if (!g.disco) continue;
+    const dx = Math.max(x0 - g.c[0], 0, g.c[0] - x0 - L), dy = Math.max(y0 - g.c[1], 0, g.c[1] - y0 - L), dz = Math.max(z0 - g.c[2], 0, g.c[2] - z0 - L);
+    if (dx * dx + dy * dy + dz * dz > g.rb2) continue;
+    for (let a = 0; a < NS; a++) for (let b = 0; b < NS; b++) for (let e = 0; e < NS; e++){
+      const d = densGal(g, x0 + (a + 0.5) / NS * L - g.c[0], y0 + (b + 0.5) / NS * L - g.c[1], z0 + (e + 0.5) / NS * L - g.c[2], 1);
+      media += d; if (d > mx) mx = d;
+    }
+  }
+  if (!(media > 0)) return null;
+  media = media / (NS * NS * NS) * L * L * L * FRAZ_E_ALTRE;
+  const rnd = generatore(hash3(i, j, k) + 4243);
+  let n = Math.floor(media); if (rnd() < media - n) n++;
+  return n ? {n, mx, rnd} : null;
+}
+function cellaVecchia(x, y, z){   // dentro una galassia ellittica o nana: niente stelle giovani, solo vecchie giganti rosse
+  for (const g of GALASSIE){
+    if (g.disco) continue;
+    const dx = x - g.c[0], dy = y - g.c[1], dz = z - g.c[2];
+    if (dx * dx + dy * dy + dz * dz < g.rb2) return true;
+  }
+  return false;
+}
+// una stella dove arrivare in ogni galassia (per la mappa G e il teletrasporto): una stella come il Sole, se c'è,
+// a metà strada tra il centro e il bordo (nelle ellittiche e nelle nane un po' fuori dal centro)
+function ingressoGalassia(g){
+  if (g.ingresso) return g.ingresso;
+  const k = g.disco ? 0.5 * g.R : g.a;
+  const P = [g.c[0] + g.e1[0] * k, g.c[1] + g.e1[1] * k, g.c[2] + g.e1[2] * k];
+  let st = null;
+  for (const [r, l] of [[12, 0], [30, 0], [80, 0], [400, 1], [3000, 2]]){
+    const lista = stelleAttorno(P, r, [l]).filter(s => !s.famosa);
+    if (!lista.length) continue;
+    const peso = s => distG(s.G, P) * (s.tipo === 'G' ? 1 : s.tipo === 'K' || s.tipo === 'F' ? 1.5 : 4);
+    lista.sort((a, b) => peso(a) - peso(b)); st = lista[0]; break;
+  }
+  if (!st) st = g.stellaBuco || null;
+  if (st && typeof registra === 'function') registra(st);
+  return g.ingresso = st;
+}
+// per il cielo calcolato dalla scheda video: i numeri di ogni galassia
+const UNIF_GALASSIE = (function(){
+  const v = f => ({value: GALASSIE.map(f)}), V = (a, b, c, d) => new THREE.Vector4(a, b, c, d);
+  return {
+    gC: v(g => V(g.c[0], g.c[1], g.c[2], g.rb)),
+    gE1: v(g => V(g.e1[0], g.e1[1], g.e1[2], g.disco ? g.Rd : g.a)),
+    gE2: v(g => V(g.e2[0], g.e2[1], g.e2[2], g.disco ? g.hz : g.q)),
+    gN: v(g => V(g.n[0], g.n[1], g.n[2], g.disco ? 1 : 2)),
+    gA: v(g => V(g.disco ? g.rhoD : g.rhoE, g.rhoB || 0, g.sig || 1, g.tanP || 0)),
+    gB: v(g => V(g.R, g.bracci || 2, g.fase, g.giov || 0))
+  };
+})();
+const GLSL_GALASSIE = `
+    #define NG ${GALASSIE.length}
+    uniform vec4 gC[NG]; uniform vec4 gE1[NG]; uniform vec4 gE2[NG]; uniform vec4 gN[NG]; uniform vec4 gA[NG]; uniform vec4 gB[NG];
+    vec3 altreGalassie(vec3 d){   // la luce delle altre galassie lungo la linea di vista (stessa forma delle stelle generate)
+      vec3 luce = vec3(0.0);
+      for (int k = 0; k < NG; k++){
+        vec3 oc = pos - gC[k].xyz;
+        float rb = gC[k].w, b = dot(oc, d), D = b * b - (dot(oc, oc) - rb * rb);
+        if (D <= 0.0) continue;
+        float s = sqrt(D), tb = -b + s, ta = max(-b - s, inizio);
+        if (tb <= ta) continue;
+        vec4 E1 = gE1[k], E2 = gE2[k], N = gN[k], A = gA[k], B = gB[k];
+        float q = pow(tb / ta, 1.0 / 28.0), t = ta * pow(q, caso(vUv * 613.0 + float(k)));
+        for (int i = 0; i < 28; i++){
+          float ds = t * (q - 1.0);
+          vec3 p = oc + d * (t + 0.5 * ds);
+          float u = dot(p, E1.xyz), v = dot(p, E2.xyz), w = dot(p, N.xyz);
+          vec3 col;
+          if (N.w < 1.5){
+            float R = sqrt(u * u + v * v), br = 0.9, gi = 0.47;
+            if (A.w > 0.0){ float cc = 0.5 + 0.5 * cos(B.y * (atan(v, u) - log((R + 1.0) / E1.w) / A.w) + B.z); float c3 = cc * cc * cc; br = 0.4 + 1.6 * c3; gi = 1.5 * c3; }
+            float bordo = R > B.x ? exp(-(R - B.x) / (0.05 * B.x)) : 1.0, er = exp(-R / E1.w) * bordo;
+            float vecchie = A.x * br * er * exp(-abs(w) / E2.w);
+            float giovani = A.x * B.w * gi * er * exp(-abs(w) / (0.3 * E2.w));
+            float bulbo = A.y * exp(-(R * R + 4.0 * w * w) / (2.0 * A.z * A.z));
+            col = vec3(1.0, 0.92, 0.8) * vecchie + vec3(0.7, 0.8, 1.0) * giovani + vec3(1.0, 0.82, 0.58) * 0.4 * bulbo;
+          } else {
+            col = vec3(1.0, 0.85, 0.62) * 0.4 * A.x * exp(-sqrt(u * u + v * v + w * w / (E2.w * E2.w)) / E1.w);
+          }
+          luce += col * (0.3 * ds);   // come nella Via Lattea, la polvere ne ferma una parte
+          t += ds;
+        }
+      }
+      return luce;
+    }`;
+
 // --- quante stelle ci sono in ogni punto (le stesse forme della Via Lattea sfumata) ---
 function braccio(x, z){     // 0,4 tra un braccio e l'altro, fino a 2 sui bracci (due bracci a spirale inclinati di 12°)
   const r = Math.hypot(x, z) + 1, c = 0.5 + 0.5 * Math.cos(2 * (Math.atan2(z, x) - Math.log(r / 6000) / Math.tan(12 * GRADI)));
@@ -807,7 +1219,7 @@ function densita(x, y, z){   // stelle per anno luce cubo (vicino al Sole circa 
   let d = 0.0045 * Math.exp(-(r - 26000) / 10000) * Math.exp(-Math.abs(y) / 900) * braccio(x, z);
   d += 0.25 * Math.exp(-(r * r + 4 * y * y) / (2 * 3500 * 3500));   // il rigonfiamento al centro
   if (r > 55000) d *= Math.exp(-(r - 55000) / 2500);                 // il bordo
-  return d;
+  return d + densAltre(x, y, z, 0);                                 // più le altre galassie
 }
 // le stelle giovanissime e luminosissime (giganti blu, supergiganti): in un disco sottile e strette sui bracci
 const H_GIOVANI = 250;
@@ -854,7 +1266,8 @@ function nomeCasuale(rnd){
 class Stella {
   constructor(id, G, T, lum, f){
     this.id = id; this.G = G; this.tipo = T.t; this.descr = T.descr; this.col = T.col; this.lum = lum;
-    this.raggio = T.rs ? (T.rs[0] + (T.rs[1] - T.rs[0]) * f) * RAGGIO_SOLE : RAGGIO_SOLE;
+    // ogni stella ha una grandezza sua (24 dic): fino al 12% in più o in meno, dal suo codice, così due stelle uguali di colore e luce non sono mai grandi uguali
+    this.raggio = T.rs ? (T.rs[0] + (T.rs[1] - T.rs[0]) * f) * RAGGIO_SOLE * (0.88 + 0.24 * (hashStr(id + '/r') % 1000003) / 1000003) : RAGGIO_SOLE;
     this.massa = T.m ? T.m[0] + (T.m[1] - T.m[0]) * f : 1;
   }
   get nome(){ return this._nome || (this._nome = nomeCasuale(generatore(hashStr(this.id)))); }
@@ -908,7 +1321,9 @@ function generaCella(l, i, j, k){
     }
   }
   let n = Math.floor(media); if (rnd() < media - n) n++;
-  const G = new Float64Array(3 * n), lum = new Float32Array(n), tipo = new Uint8Array(n), f = new Float32Array(n);
+  const ga = l === 2 ? giovaniAltre(i, j, k, L) : null, nT = n + (ga ? ga.n : 0);   // le luminosissime delle altre galassie
+  const vecchia = l === 1 && cellaVecchia((i + 0.5) * L, (j + 0.5) * L, (k + 0.5) * L);
+  const G = new Float64Array(3 * nT), lum = new Float32Array(nT), tipo = new Uint8Array(nT), f = new Float32Array(nT);
   const tipi = TIPI_LIV[l];
   let m = 0;
   for (let q = 0; q < n; q++){
@@ -920,11 +1335,23 @@ function generaCella(l, i, j, k){
     }
     const u = rnd(); let T = tipi[tipi.length - 1];
     for (const t of tipi) if (u < t.p){ T = t; break; }
+    if (vecchia) T = TIPO.GR;   // nelle galassie ellittiche e nane le stelle grandi sono vecchie giganti rosse
     const ff = rnd(), lm = T.lum[0] * Math.pow(T.lum[1] / T.lum[0], ff);
     // vicino al Sole ci sono solo le stelle vere, e nel cielo della Terra niente stelle inventate più luminose della magnitudine 1,5
     const dS = Math.hypot(x - SOLE_G[0], y - SOLE_G[1], z - SOLE_G[2]);
     if (dS < 4 || 4.83 - 2.5 * Math.log10(lm) + 5 * Math.log10(dS / 32.6156) < 1.5) continue;
     G[3*m] = x; G[3*m+1] = y; G[3*m+2] = z; lum[m] = lm; tipo[m] = T.n; f[m] = ff; m++;
+  }
+  if (ga){
+    const r2 = ga.rnd;
+    for (let q = 0; q < ga.n; q++){
+      let x, y, z;
+      for (let t = 0; t < 40; t++){ x = (i + r2()) * L; y = (j + r2()) * L; z = (k + r2()) * L; if (r2() * ga.mx * 1.3 < densAltre(x, y, z, 1)) break; }
+      const u = r2(); let T = tipi[tipi.length - 1];
+      for (const t of tipi) if (u < t.p){ T = t; break; }
+      const ff = r2(), lm = T.lum[0] * Math.pow(T.lum[1] / T.lum[0], ff);
+      G[3*m] = x; G[3*m+1] = y; G[3*m+2] = z; lum[m] = lm; tipo[m] = T.n; f[m] = ff; m++;
+    }
   }
   return {l, key: i + ',' + j + ',' + k, n: m, G, lum, tipo, f, uso: 0};
 }
@@ -1024,13 +1451,21 @@ const FAMOSE = (function(){
   out.push(bh);
   return out;
 })();
+for (const g of GALASSIE){   // i buchi neri giganti al centro delle altre galassie (M31*, M87*...)
+  if (!g.buco) continue;
+  const s = new Stella('BH' + g.corto, g.c.slice(), TIPO.BH, 30, 0);
+  s.nome = g.buco.nome; s.famosa = true; s.buco = true; s.raggio = 2953 * g.buco.massa; s.massa = g.buco.massa;
+  s.descr = 'buco nero gigante al centro di ' + g.corto; s.galassia = g; s._zona = Math.max(100 * UA, 20 * s.raggio);
+  g.stellaBuco = s; FAMOSE.push(s);
+}
 const famosePerId = new Map(FAMOSE.map(s => [s.id, s]));
 const STELLA_SOLE = new Stella('sole', SOLE_G, TIPO.G, 1, 0);
 STELLA_SOLE.nome = 'Sole'; STELLA_SOLE.sole = true; STELLA_SOLE.famosa = true; STELLA_SOLE.raggio = RAGGIO_SOLE; STELLA_SOLE.massa = 1; STELLA_SOLE.descr = 'la nostra stella';
 STELLA = STELLA_SOLE;
 // quante stelle (cioè sistemi solari) ci sono in tutta la galassia: la somma di quelle che le celle generano
-const sistemiTotali = Math.round((0.0045 * 0.9 * 2 * Math.PI * _intR * 1800 + 0.25 * Math.pow(2 * Math.PI, 1.5) * Math.pow(3500, 3) / 2 + N_GIOVANI) / 1e6) * 1e6;
-const TESTO_TOTALE = Math.round(sistemiTotali / 1e9) + ' miliardi';
+const sistemiViaLattea = Math.round((0.0045 * 0.9 * 2 * Math.PI * _intR * 1800 + 0.25 * Math.pow(2 * Math.PI, 1.5) * Math.pow(3500, 3) / 2 + N_GIOVANI) / 1e6) * 1e6;
+const sistemiTotali = sistemiViaLattea + GALASSIE.reduce((t, g) => t + g.N, 0);   // in tutte le galassie
+const TESTO_TOTALE = numIt(Math.round(sistemiTotali / 1e9), 0) + ' miliardi';
 function stellaDaId(id){
   if (!id) return null;
   if (id === 'sole') return STELLA_SOLE;
@@ -1055,8 +1490,8 @@ function stelleAttorno(G, r, livelli, lista){
 }
 
 // --- pianeti e lune delle altre stelle (generati la prima volta che servono, sempre uguali) ---
-const LETTERE = 'bcdefghijk', ROMANI = ['I','II','III','IV','V','VI'];
-const NOMI_TIPO_PIANETA = {lava:'pianeta di lava', deserto:'pianeta deserto', roccioso:'pianeta roccioso', oceano:'pianeta con oceani',
+const LETTERE = 'bcdefghijklmnopqrs', ROMANI = ['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII'];
+const NOMI_TIPO_PIANETA = {lava:'pianeta di lava', deserto:'pianeta deserto', roccioso:'pianeta roccioso', oceano:'pianeta abitabile con oceani',
   gassoso:'gigante gassoso', ghiacciato:'gigante di ghiaccio', ghiaccio:'pianeta ghiacciato'};
 function colHsl(h, s, l){ return `hsl(${((h % 360) + 360) % 360 | 0},${s | 0}%,${l | 0}%)`; }
 function gravitaDi(c){ return Math.max(0.15, 9.81 * c.massaT / (c.r * c.r)); }   // gravità sulla superficie (m/s²): la Terra 9,81
@@ -1072,6 +1507,17 @@ function atmosferaDi(c, rnd){   // colore dell'aria (o null se non c'è)
 // pianeti (e le loro lune subito dopo) di una stella: nome, tipo, r (raggi della Terra), raggio (m), col, stile,
 // aUA (distanza dalla stella), per (giorni per un giro), L0 (gradi), giro (giorni per girare su sé stesso), tilt,
 // massaT (Terra = 1), gravita (m/s²), atterrabile, atmosfera, suaStella; le lune hanno padreN/padreC, aR (raggi del pianeta)
+const RAGGIO_MIN = 469.7 / 6371;   // il pianeta nano più piccolo del Sistema solare (Cerere, 469,7 km): niente di più piccolo
+// grandezza (raggi della Terra) diversa da tutte quelle già usate nel sistema (almeno il 4% di differenza), tra RAGGIO_MIN e max; null se non c'è posto
+function grandezzaDiversa(r, usate, max){
+  r = Math.max(r, RAGGIO_MIN);
+  for (let m = 0; m < 400; m++){   // prova un po' più grande, un po' più piccola, poi sempre più lontano
+    const x = r * (1 + 0.045 * (m % 2 ? -1 : 1) * Math.ceil(m / 2));
+    if (x < RAGGIO_MIN || x > max) continue;
+    if (!usate.some(u => Math.abs(x / u - 1) < 0.04)){ usate.push(x); return x; }
+  }
+  return null;
+}
 function pianetiDi(st){
   if (st.pianeti) return st.pianeti;
   const lista = [];
@@ -1079,12 +1525,13 @@ function pianetiDi(st){
   if (st.sole || st.buco) return lista;   // il Sistema solare ha i suoi pianeti veri
   const rnd = generatore(hashStr(st.id) + 99); rnd();
   let n;
-  if (st.tipo === 'M') n = Math.floor(rnd() * 5);
-  else if (st.tipo === 'K' || st.tipo === 'G' || st.tipo === 'F') n = 2 + Math.floor(rnd() * 7);
-  else if (st.tipo === 'A' || st.tipo === 'GR') n = Math.floor(rnd() * 5);
-  else n = Math.floor(rnd() * 3);
+  if (st.tipo === 'M') n = 6 + Math.floor(rnd() * 7);   // da 6 a 12 pianeti per sistema (24 dic, Riccardo)
+  else if (st.tipo === 'K' || st.tipo === 'G' || st.tipo === 'F') n = 6 + Math.floor(rnd() * 7);
+  else if (st.tipo === 'A' || st.tipo === 'GR') n = 6 + Math.floor(rnd() * 7);
+  else n = 6 + Math.floor(rnd() * 7);
   let a = Math.min(30, Math.max((0.25 + rnd() * 0.3) * Math.sqrt(st.lum), 6 * st.raggio / UA, 0.02));   // distanza dalla stella (UA)
-  for (let k = 0; k < n && a < 150; k++){
+  const usate = [st.raggio / R];   // grandezze già prese nel sistema (la stella compresa)
+  for (let k = 0; k < n && (a < 150 || k < 6); k++){
     const temp = 278 * Math.pow(st.lum, 0.25) / Math.sqrt(a);   // temperatura (kelvin) circa
     const h = rnd() * 360;
     let c;
@@ -1096,6 +1543,7 @@ function pianetiDi(st){
     else if (rnd() < 0.55) c = {tipo:'gassoso', r: 6 + rnd() * 8, col:[colHsl(h, 35, 65), colHsl(h + 20, 40, 45), colHsl(h - 15, 30, 80), colHsl(h + 40, 35, 55)], stile:'bande', macchia: rnd() < 0.3, anelli: rnd() < 0.35};
     else if (rnd() < 0.6) c = {tipo:'ghiacciato', r: 3.3 + rnd() * 1.8, col:[colHsl(180 + rnd()*50, 45, 65), colHsl(190 + rnd()*40, 40, 55), colHsl(185, 45, 78)], stile:'liscio', anelli: rnd() < 0.2};
     else c = {tipo:'ghiaccio', r: 0.2 + rnd() * 0.9, col:['#dfe8f0', '#b0c4d8', '#ffffff'], stile:'crateri'};
+    c.r = grandezzaDiversa(c.r, usate, Infinity);
     c.nome = st.nome + ' ' + LETTERE[k];
     c.suaStella = st; c.aUA = a; c.dist = a * UA; c.per = 365.25 * Math.sqrt(a * a * a / st.massa); c.L0 = rnd() * 360;
     c.incl = 0; c.tilt = rnd() * 40; c.giro = 0.3 + rnd() * 2.5;
@@ -1103,22 +1551,26 @@ function pianetiDi(st){
     c.raggio = c.r * R; c.gravita = gravitaDi(c); c.atterrabile = c.tipo !== 'gassoso' && c.tipo !== 'ghiacciato';
     c.atmosfera = atmosferaDi(c, rnd);
     lista.push(c); st.nPianeti++;
-    const nl = c.r > 3 ? Math.floor(rnd() * 5) : rnd() < 0.3 ? 1 : 0;
+    const nl = c.r > 3 ? 1 + Math.floor(rnd() * 7) : c.r > 0.5 ? Math.floor(rnd() * 3) : rnd() < 0.3 ? 1 : 0;
     let al = c.r > 3 ? 4 + rnd() * 4 : 25 + rnd() * 40;
-    for (let q = 0; q < nl; q++){
+    let nLune = 0;
+    for (let q = 0; q < nl && al * c.r * R < 0.05 * c.dist; q++){   // lune solo vicino al pianeta (non nelle orbite degli altri)
       const hl = rnd() * 360;
       const l = rnd() < 0.5 ? {tipo:'roccioso', r: 0.05 + rnd() * 0.35, col:[colHsl(hl, 8, 55), colHsl(hl, 8, 38)], stile:'crateri'}
                             : {tipo:'roccioso', r: 0.05 + rnd() * 0.35, col:[colHsl(hl, 25, 60), colHsl(hl + 30, 30, 40), colHsl(hl, 20, 75)], stile:'macchie'};
       if (l.r > c.r * 0.5) l.r = c.r * 0.3;
-      l.nome = c.nome + ' ' + ROMANI[q]; l.padreN = l.padre = c.nome; l.padreC = c; l.suaStella = st;
-      l.aR = al; l.dist = al * c.r * R; l.L0 = rnd() * 360; l.tilt = 0;
+      const L0l = rnd() * 360, alQui = al; al *= 1.35 + rnd() * 0.5;   // (stessi numeri casuali di prima: il resto del sistema non cambia)
+      if (l.r < RAGGIO_MIN) continue;   // più piccola di Cerere: tolta
+      const rl = grandezzaDiversa(l.r, usate, c.r * 0.5); if (!rl) continue;
+      l.r = rl;
+      l.nome = c.nome + ' ' + ROMANI[nLune++]; l.padreN = l.padre = c.nome; l.padreC = c; l.suaStella = st;
+      l.aR = alQui; l.dist = alQui * c.r * R; l.L0 = L0l; l.tilt = 0;
       l.massaT = Math.pow(l.r, 3.4);
-      l.per = 27.32 * Math.sqrt(al * al * al * c.r * c.r * c.r / c.massaT) / 468.3;
+      l.per = 27.32 * Math.sqrt(alQui * alQui * alQui * c.r * c.r * c.r / c.massaT) / 468.3;
       l.giro = l.per; l.raggio = l.r * R; l.gravita = gravitaDi(l); l.atterrabile = true; l.atmosfera = null; l.luna = true;
       lista.push(l);
-      al *= 1.5 + rnd() * 0.8;
     }
-    a *= 1.45 + rnd() * 0.6;
+    a *= 1.35 + rnd() * 0.45;
   }
   return lista;
 }
@@ -1260,7 +1712,7 @@ function disattivaSistema(){
 }
 function texturaVera(c){   // l'immagine vera del pianeta (bande, crateri, macchie), disegnata la prima volta che si vede bene
   if (c.texVera || !c.mesh) return;
-  const tex = texturaCorpo(c, c.seme), u = c.mesh.material.uniforms.mappa;
+  const tex = c.suaStella && TIPI_ASPETTO.includes(c.tipo) ? texturaGenerata(c) : texturaCorpo(c, c.seme), u = c.mesh.material.uniforms.mappa;   // aspetto generato (24 dic)
   if (u.value) u.value.dispose();
   u.value = tex; c.texVera = true;
   if (suoloDi === c) matSuolo.uniforms.mappa.value = tex;
@@ -1384,7 +1836,7 @@ function controllaSistema(){
     const dA = pos.distanceTo(mondoDaG(sistema.G, _sPos));
     if (sistema.sole && dA < D_SOLARE_ENTRA && !suCorpo) tornaSolare();
     else if (!suCorpo && vicine.length && vicine[0].dLY * LY < 0.7 * dA) cambiaAncora(vicine[0].stella);
-    else if (pos.lengthSq() > 1e24) spostaOrigine(pos);
+    if (sistema && pos.lengthSq() > 1e24) spostaOrigine(pos);   // anche nel fotogramma in cui cambia la stella più vicina
     if (corpiSistema.length && !sistema.sole){   // pianeti e lune: solo vicino al sistema (lontano non si vedono)
       const d = pos.distanceTo(corpiSistema[0].w), z = zonaSistema(sistema);
       if (!pianetiAttivi && d < 3 * z) creaPianeti();
@@ -1823,9 +2275,10 @@ function luciGalassia(){   // alla fine di disegna, dopo aver messo la telecamer
   const sw = posStella(), st = STELLA;
   if (corpiSistema.length){
     lodCorpi(corpiSistema, sw, st.lum);
+    let nuove = 0;   // al massimo un'immagine nuova per fotogramma (così il gioco non si blocca)
     for (const c of corpiSistema){
       if (c.stella) continue;
-      if (!c.texVera && raggioPixel(c.w, c.raggio) > 4) texturaVera(c);
+      if (!c.texVera && nuove < 1 && raggioPixel(c.w, c.raggio) > 4){ texturaVera(c); nuove++; }
       if (c.orbita) c.orbita.visible = imp.orbite && camera.position.distanceTo(c.w) > 40 * c.raggio;
     }
   }
@@ -1854,7 +2307,7 @@ function luciGalassia(){   // alla fine di disegna, dopo aver messo la telecamer
 // --- scritte in basso a destra ---
 function pianetiTesto(st){ const n = pianetiDi(st).filter(c => !c.padreC).length; return n === 0 ? 'nessun pianeta' : n === 1 ? '1 pianeta' : n + ' pianeti'; }
 function descrizioneCorpo(c){
-  if (c.suaStella && NOMI_TIPO_PIANETA[c.tipo] && !c.padreC) return NOMI_TIPO_PIANETA[c.tipo];
+  if (c.suaStella && NOMI_TIPO_PIANETA[c.tipo] && !c.padreC) return NOMI_TIPO_PIANETA[c.tipo] + (c.aspetto !== undefined ? ', aspetto ' + numIt(c.aspetto + 1, 0) + ' di ' + numIt(ASPETTI_PER_TIPO, 0) : '');
   if (c.padreC || c.luna || c.padre) return 'luna';
   return c.nano ? 'pianeta nano' : 'pianeta';
 }
@@ -1870,7 +2323,8 @@ function scostaAvviso(){
 }
 function testoPosizione(){
   const vel = volo ? `<br>Velocità: ${velAttuale < 1000 ? Math.round(velAttuale * 3.6) + ' km/h' : distanzaTesto(velAttuale) + ' al secondo'}` : '';
-  const conta = `<br>Sistemi solari visitati: <b>${visitati.size.toLocaleString('it-IT')}</b> su ${TESTO_TOTALE}`;
+  const galQui = galassiaDi(gDaMondo(pos, _gV));
+  const conta = (galQui ? `<br>Galassia: <b>${galQui.corto}</b>` : '') + `<br>Sistemi solari visitati: <b>${visitati.size.toLocaleString('it-IT')}</b> su ${TESTO_TOTALE}`;
   if (!sistema && !suCorpo){   // nel Sistema solare, come prima
     const [lat, lon] = latLon(pos), alt = pos.length() - R;
     const t = terreno(lat, lon), vicinoA = piuVicino(pos), vicinoTerra = alt < R * 2;   // lontano dalla Terra latitudine e ora non servono
@@ -2114,6 +2568,9 @@ function voloLibero(dt){
 
   // non si entra nei pianeti, nelle lune e nelle stelle (si controlla tutto il tratto fatto); su quelli solidi si atterra
   if (urtaCorpi(posPrima, pos)) return;
+  // fuori dal Sistema solare il centro del mondo ti segue a ogni fotogramma: anche ad anni luce al secondo i numeri
+  // restano piccoli e precisi (altrimenti personaggio e telecamera tremano e si sovrappongono)
+  if (sistema && pos.lengthSq() > 1e14) spostaOrigine(pos);
 
   // vicino alla Terra: non si va sotto terra; se scendi fino a toccarla, atterri
   if (!sistema){
@@ -2986,7 +3443,7 @@ function lodTerra(soglia){
 const cieloLontano = {rt: [], quale: 0, striscia: -1, daRifare: true, G: [NaN, NaN, NaN], Gnuovo: null, W: 0, H: 0};
 const STRISCE = 8;
 const matCalcoloCielo = new THREE.ShaderMaterial({
-  uniforms: {pos: {value: new THREE.Vector3()}, inizio: {value: 400}, passi: {value: 160}, esposizione: {value: 0.5}},
+  uniforms: Object.assign({pos: {value: new THREE.Vector3()}, inizio: {value: 400}, passi: {value: 160}, esposizione: {value: 0.5}}, UNIF_GALASSIE),
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
   fragmentShader: `uniform vec3 pos; uniform float inizio; uniform float passi; uniform float esposizione;
     varying vec2 vUv;
@@ -2996,24 +3453,23 @@ const matCalcoloCielo = new THREE.ShaderMaterial({
       return c * c * c;
     }
     float caso(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-    void main(){
-      float lon = (vUv.x - 0.5) * 6.2831853, lat = (vUv.y - 0.5) * 3.1415927;
-      vec3 d = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+${GLSL_GALASSIE}
+    vec3 viaLattea(vec3 d){
       // il tratto del raggio dentro la galassia (cilindro largo 140.000 anni luce e alto 24.000)
       float tIn = 0.0, tOut = 1e9;
       float a = dot(d.xz, d.xz), b = 2.0 * dot(pos.xz, d.xz), c = dot(pos.xz, pos.xz) - 4.9e9;
       if (a > 1e-6){
         float D = b * b - 4.0 * a * c;
-        if (D < 0.0){ gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+        if (D < 0.0){ return vec3(0.0); }
         float s = sqrt(D);
         tIn = max(tIn, (-b - s) / (2.0 * a)); tOut = min(tOut, (-b + s) / (2.0 * a));
-      } else if (c > 0.0){ gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+      } else if (c > 0.0){ return vec3(0.0); }
       if (abs(d.y) > 1e-6){
         float ta = (-12000.0 - pos.y) / d.y, tb = (12000.0 - pos.y) / d.y;
         tIn = max(tIn, min(ta, tb)); tOut = min(tOut, max(ta, tb));
-      } else if (abs(pos.y) > 12000.0){ gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+      } else if (abs(pos.y) > 12000.0){ return vec3(0.0); }
       float t0 = max(inizio, tIn);
-      if (tOut <= t0){ gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+      if (tOut <= t0){ return vec3(0.0); }
       float q = pow(tOut / t0, 1.0 / passi);
       float t = t0 * pow(q, caso(vUv * 917.0));   // ogni pixel parte un po' sfasato: niente righe
       vec3 luce = vec3(0.0); float tau = 0.0;
@@ -3034,6 +3490,12 @@ const matCalcoloCielo = new THREE.ShaderMaterial({
         tau += 5.6e-4 * polvere * ds;
         t += ds;
       }
+      return luce;
+    }
+    void main(){
+      float lon = (vUv.x - 0.5) * 6.2831853, lat = (vUv.y - 0.5) * 3.1415927;
+      vec3 d = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+      vec3 luce = viaLattea(d) + altreGalassie(d);
       vec3 v = luce * (esposizione / 12.566);
       vec3 y = v / (1.0 + v);
       gl_FragColor = vec4(y * y / (y + 0.04), 1.0);   // il fondo del cielo resta scuro
@@ -3068,7 +3530,7 @@ const qEclGal = (function(){   // dall'eclittica del gioco alla galassia (matric
 function luceStima(x, y, z){   // quanta luce fanno le stelle in un punto (come nel calcolo della scheda video, senza polvere)
   const r = Math.hypot(x, z), c = 0.5 + 0.5 * Math.cos(2 * (Math.atan2(z, x) - Math.log((r + 1) / 6000) / Math.tan(12 * GRADI))), br = c * c * c;
   const disco = 0.0045 * Math.exp(-(r - 26000) / 10000) * (r > 55000 ? Math.exp(-(r - 55000) / 2500) : 1);
-  return disco * (Math.exp(-Math.abs(y) / 900) * (0.4 + 1.6 * br) + Math.exp(-Math.abs(y) / 250) * 1.5 * br) + 0.1 * Math.exp(-(r * r + 4 * y * y) / 2.45e7);
+  return luceAltre(x, y, z) + disco * (Math.exp(-Math.abs(y) / 900) * (0.4 + 1.6 * br) + Math.exp(-Math.abs(y) / 250) * 1.5 * br) + 0.1 * Math.exp(-(r * r + 4 * y * y) / 2.45e7);
 }
 function luceMediaCielo(G){   // pochi raggi: solo per sapere quanto "abituare l'occhio"
   let s = 0, n = 0;
@@ -3099,7 +3561,7 @@ function aggiornaCieloLontano(){
   // di giorno, dentro l'aria della Terra (o di un altro pianeta), la Via Lattea non si vede
   matCieloLontano.uniforms.forza.value = forzaCielo();
   if (c.striscia < 0){   // nessun calcolo in corso: serve rifarlo?
-    const G = posGalattica(), dC = Math.hypot(G[0], G[1], G[2]);
+    const G = posGalattica(), dC = distanzaCentri(G);   // anche dentro le altre galassie
     if (!c.daRifare && Math.hypot(G[0] - c.G[0], G[1] - c.G[1], G[2] - c.G[2]) < Math.max(3, dC * 0.01)) return;
     const [W, passi] = Q_CIELO[QUALITA.livello];
     if (c.W !== W){
@@ -3312,7 +3774,7 @@ let mappaGalAperta = false;
       const grande = id[0] === 'G', [i, j, k] = id.slice(1).split(',').map(Number);
       return cella(grande, i, j, k).find(s => s.id === id) || null;
     }
-    const LETTERE = 'bcdefghijk', ROMANI = ['I','II','III','IV','V','VI'];
+    const LETTERE = 'bcdefghijklmnopqrs', ROMANI = ['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII'];
     const hsl = (h, s, l) => `hsl(${h|0},${s|0}%,${l|0}%)`;
     function pianeti(st){
       if (st.pianeti) return st.pianeti;
@@ -3320,10 +3782,10 @@ let mappaGalAperta = false;
       const lista = [];
       let n = 0;
       if (st.buco) n = 0;
-      else if (st.tipo === 'M') n = Math.floor(rnd() * 5);
-      else if (st.tipo === 'K' || st.tipo === 'G' || st.tipo === 'F') n = 2 + Math.floor(rnd() * 7);
-      else if (st.tipo === 'A' || st.tipo === 'GR') n = Math.floor(rnd() * 5);
-      else n = Math.floor(rnd() * 3);
+      else if (st.tipo === 'M') n = 6 + Math.floor(rnd() * 7);   // da 6 a 12 pianeti per sistema (24 dic, Riccardo)
+      else if (st.tipo === 'K' || st.tipo === 'G' || st.tipo === 'F') n = 6 + Math.floor(rnd() * 7);
+      else if (st.tipo === 'A' || st.tipo === 'GR') n = 6 + Math.floor(rnd() * 7);
+      else n = 6 + Math.floor(rnd() * 7);
       let a = Math.max((0.25 + rnd() * 0.3) * Math.sqrt(st.lum), 6 * st.raggio / 149.6e9);
       for (let k = 0; k < n; k++){
         const temp = 278 * Math.pow(st.lum, 0.25) / Math.sqrt(a);
@@ -3342,7 +3804,7 @@ let mappaGalAperta = false;
         c.incl = (rnd() - 0.5) * 6; c.tilt = rnd() * 40; c.giro = 0.3 + rnd() * 2.5;
         c.massaT = c.r > 3 ? Math.pow(c.r, 2.4) : Math.pow(c.r, 3.4);
         lista.push(c);
-        const nl = c.r > 3 ? Math.floor(rnd() * 5) : rnd() < 0.3 ? 1 : 0;
+        const nl = c.r > 3 ? 1 + Math.floor(rnd() * 7) : c.r > 0.5 ? Math.floor(rnd() * 3) : rnd() < 0.3 ? 1 : 0;
         let al = c.r > 3 ? 4 + rnd() * 4 : 25 + rnd() * 40;
         for (let q = 0; q < nl; q++){
           const hl = rnd() * 360;
@@ -3354,9 +3816,9 @@ let mappaGalAperta = false;
           l.per = 27.32 * Math.sqrt(al * al * al * c.r * c.r * c.r / c.massaT) / 468.3;
           l.giro = l.per;
           lista.push(l);
-          al *= 1.5 + rnd() * 0.8;
+          al *= 1.35 + rnd() * 0.5;
         }
-        a *= 1.45 + rnd() * 0.6;
+        a *= 1.35 + rnd() * 0.45;
       }
       st.pianeti = lista;
       st.nPianeti = n;
@@ -3386,7 +3848,7 @@ let mappaGalAperta = false;
     return numero(m / 1e12, 1) + ' miliardi di km';
   }
   const UA_LY = () => 149.6e9 / 6371000 * R / D.LY;            // una unità astronomica (Terra-Sole) in anni luce
-  const NOMI_PIANETA = {lava:'pianeta di lava', deserto:'pianeta deserto', roccioso:'pianeta roccioso', oceano:'pianeta con oceani',
+  const NOMI_PIANETA = {lava:'pianeta di lava', deserto:'pianeta deserto', roccioso:'pianeta roccioso', oceano:'pianeta abitabile con oceani',
                         gassoso:'gigante gassoso', ghiacciato:'gigante di ghiaccio', ghiaccio:'pianeta ghiacciato'};
 
   // ---------- Sistemi solari: quanti sono e quali hai già visitato ----------
@@ -3494,8 +3956,8 @@ let mappaGalAperta = false;
   const sX = z => LW / 2 + (z - vista.z) * kpx;          // da coordinate della galassia a pixel
   const sY = x => LH / 2 - (x - vista.x) * kpx;
   function limitaVista(){
-    vista.w = limita(vista.w, W_MIN, wTutta() * 1.5);
-    vista.x = limita(vista.x, -90000, 90000); vista.z = limita(vista.z, -90000, 90000);
+    vista.w = limita(vista.w, W_MIN, W_MAX_MAPPA);
+    vista.x = limita(vista.x, -8e7, 8e7); vista.z = limita(vista.z, -8e7, 8e7);
     kpx = LW / vista.w;
   }
 
@@ -3762,7 +4224,7 @@ let mappaGalAperta = false;
         g.fillStyle = '#000'; g.strokeStyle = '#ffa850'; g.lineWidth = Math.max(2, rp * 0.25);
         g.beginPath(); g.arc(px, py, rp, 0, 7); g.fill(); g.stroke(); g.lineWidth = 1;
         punti.push({x: px, y: py, rp, o: s, st: s, t: 'stella', famosa: true});
-        if (!eMeta(s)) etichetta(s.nome + ' (buco nero)', px, py + rp + 14, '#ffc890', 9);
+        if (!eMeta(s) && (s.id === 'BH' || vista.w < 3e5)) etichetta(s.nome + ' (buco nero)', px, py + rp + 14, '#ffc890', 9);
         continue;
       }
       if (giaFatte.has(s.id)) continue;
@@ -4005,6 +4467,7 @@ let mappaGalAperta = false;
   }
   const eDest = p => !!obiettivo && (obiettivo === p.o || (!!obiettivo.gal && stessoOggetto(obiettivo.gal, p.o)));
   function scegli(p){
+    if (p.t === 'galassia') return scegliGalassia(p.o);
     if (p.t === 'corpo') obiettivo = p.o;
     else if (p.o.sole) obiettivo = SOLE;
     else obiettivo = destinazione(p.o, p.st);
@@ -4019,7 +4482,8 @@ let mappaGalAperta = false;
     }
     if (o === st){
       const n = st.buco ? 0 : D.pianetiDi(st).filter(c => !c.padreN).length;
-      return escHtml(st.descr || '') + (st.buco ? '' : '<br>' + (n ? n + (n === 1 ? ' pianeta' : ' pianeti') : 'nessun pianeta'))
+      const gq = st.galassia || galassiaDi(st.G);
+      return escHtml(st.descr || '') + (gq && !st.buco ? '<br>galassia: ' + escHtml(gq.corto) : '') + (st.buco ? '' : '<br>' + (n ? n + (n === 1 ? ' pianeta' : ' pianeti') : 'nessun pianeta'))
         + (visite.ha(st.id) ? '<br><span style="color:#8fe39a">sistema già visitato</span>' : '');
     }
     if (o.padreN) return 'luna di ' + escHtml(o.padreN);
@@ -4047,7 +4511,7 @@ let mappaGalAperta = false;
     if (visite.n === null && visite.tot === null) conta.style.display = 'none';
     else {
       conta.style.display = 'block';
-      conta.innerHTML = (visite.tot !== null ? `Sistemi solari nella galassia: <b>${grandeNumero(visite.tot)}</b><br>` : '')
+      conta.innerHTML = (visite.tot !== null ? `Sistemi solari in tutte le galassie: <b>${grandeNumero(visite.tot)}</b><br>` : '')
         + (visite.n !== null ? `Visitati da te: <b>${numero(visite.n, 0)}</b>` : '');
     }
     el.querySelector('#mgLento').textContent = sogliaL < 1300 ? 'Il computer va lento: da lontano mostro una stima della galassia invece delle stelle vere.' : '';
@@ -4091,6 +4555,129 @@ let mappaGalAperta = false;
     el.querySelector('#mgVista').textContent = 'Larghezza della mappa: ' + distTesto(vista.w * D.LY);
   }
 
+  // ---------- Altre galassie (24 dic) ----------
+  // Da lontano ogni galassia è un'immagine (la sua luce vista dall'alto, come la Via Lattea); da vicino compaiono
+  // le sue stelle vere. Clic = destinazione (una stella della galassia), doppio clic = vai a vederla.
+  const W_MAX_MAPPA = 1.5e8;               // fino a M87, a 53 milioni di anni luce
+  const spriteGal = new Map();
+  function immagineGalassia(gx){   // la galassia vista di faccia (u, v nel piano del disco), con la luminosità di come appare dall'alto
+    let im = spriteGal.get(gx);
+    if (im) return im;
+    const N = 128, c = document.createElement('canvas'); c.width = c.height = N;
+    const cc = c.getContext('2d'), id = cc.createImageData(N, N), dd = id.data, rb = gx.rb;
+    const ny = Math.max(0.12, Math.abs(gx.n[1])), kTilt = gx.disco ? 1 / ny : 1;
+    const W = gx.disco ? Math.max(6 * gx.hz, 3 * gx.sig) : 4 * gx.a * gx.q, NW = 32, dw = 2 * W / NW;
+    const rnd = generatore(hashStr(gx.nome) + 5), sig = new Float32Array(N * N);
+    for (let py = 0; py < N; py++) for (let px = 0; px < N; px++){
+      const u = -rb + (px + 0.5) / N * 2 * rb, v = -rb + (py + 0.5) / N * 2 * rb;
+      let s = 0;
+      for (let q = 0; q < NW; q++) s += densLocale(gx, u, v, -W + (q + 0.5) * dw, 0) * dw;
+      sig[py * N + px] = s * kTilt;
+      const b = luce(s * kTilt) * (0.9 + 0.2 * rnd()) * (1 - liscio(Math.hypot(u, v), 0.7 * rb, rb)), k = (py * N + px) * 4;
+      const t = gx.disco ? limita(Math.hypot(u, v) / (0.35 * gx.R), 0, 1) : 0;
+      dd[k] = 255 * b * (1 - 0.15 * t); dd[k+1] = 255 * b * (0.86 + 0.06 * t); dd[k+2] = 255 * b * (0.64 + 0.36 * t); dd[k+3] = 255;
+    }
+    cc.putImageData(id, 0, 0);
+    c.sig = sig;
+    spriteGal.set(gx, c);
+    return c;
+  }
+  function disegnaGalassie(){
+    const alfa = 0.35 + 0.65 * liscio(vista.w, 300, 1500);
+    const aFine = liscio(vista.w, 25, 110);
+    for (const gx of GALASSIE){
+      const px = sX(gx.c[2]), py = sY(gx.c[0]), rp = gx.R * kpx;
+      if (px + rp * 1.7 < -30 || py + rp * 1.7 < -30 || px - rp * 1.7 > LW + 30 || py - rp * 1.7 > LH + 30) continue;
+      // vista da vicino (dentro la Via Lattea o un'altra galassia): solo le galassie all'altezza che si sta guardando
+      if (vista.w < 200000 && Math.abs(gx.c[1] - vista.y) > gx.rb + vista.w) continue;
+      if (rp > 3){
+        const im = immagineGalassia(gx), S = 2 * gx.rb / im.width * kpx;
+        // da (pixel dell'immagine) a (schermo): u lungo e1, v lungo e2; x della galassia in alto, z a destra
+        const [a1, b1, c1, d1] = gx.disco ? [S * gx.e1[2], -S * gx.e1[0], S * gx.e2[2], -S * gx.e2[0]] : [S, 0, 0, S];
+        const e0 = px - (a1 + c1) * im.width / 2, f0 = py - (b1 + d1) * im.width / 2;
+        const ingr = 1 - 0.7 * liscio(S, 3, 14);   // molto ingrandita l'immagine si sfoca: resta tenue, contano le stelle vere
+        g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = alfa * aFine * ingr; g.imageSmoothingEnabled = true;
+        g.setTransform(a1, b1, c1, d1, e0, f0); g.drawImage(im, 0, 0); g.restore();
+      } else {
+        const r = Math.max(2.2, rp * 1.4), gr = g.createRadialGradient(px, py, 0, px, py, r * 2.2);
+        gr.addColorStop(0, 'rgba(255,236,200,.95)'); gr.addColorStop(1, 'rgba(255,220,170,0)');
+        g.fillStyle = gr; g.beginPath(); g.arc(px, py, r * 2.2, 0, 7); g.fill();
+      }
+      if (rp < 90) punti.push({x: px, y: py, rp: Math.max(4, Math.min(rp, 40)), o: gx, st: null, t: 'galassia'});
+      if (rp < 400) etichetta(gx.corto, px, py + Math.max(8, Math.min(rp, 60)) + 14, eDest({o: ingressoGiaFatto(gx)}) ? '#7fd0ff' : '#ffd9a0', 2 + Math.log10(gx.N) / 2);
+    }
+    if (vista.w > 250000) etichetta('Via Lattea', sX(0), sY(0) + 56000 * kpx + 16, '#ffe7b0', 12);
+    // il titolo del pannello: in che galassia si guarda
+    const gc = vista.w > 300000 ? null : galassiaDi([vista.x, vista.y, vista.z]) || GALASSIE.find(q => Math.hypot(q.c[0] - vista.x, q.c[2] - vista.z) < q.rb && vista.w < q.R * 6);
+    const tit = vista.w > 300000 ? 'Galassie vicine' : gc ? gc.corto : 'Via Lattea';
+    const h = el.querySelector('#mgLato h2'); if (h.textContent !== tit) h.textContent = tit;
+  }
+  const ingressoGiaFatto = gx => gx.ingresso || null;
+  function infoGalassia(gx){
+    const d = distG(tuG, gx.c);
+    return `<b>${escHtml(gx.nome)}</b><br>${escHtml(gx.descr)}${gx.descr !== gx.descrTipo ? '<br>' + escHtml(gx.descrTipo) : ''}`
+      + `<br>${grandeNumero(gx.N)} di stelle, larga ${alTesto(2 * gx.R)}<br>${alTesto(d)} da te`
+      + (gx.buco ? `<br>al centro: ${escHtml(gx.buco.nome)}, buco nero di ${grandeNumero(gx.buco.massa)} di Soli` : '');
+  }
+  function scegliGalassia(gx){
+    const st = ingressoGalassia(gx);
+    if (!st) return;
+    obiettivo = destinazione(st, st);
+    obiettivo.nome = st.nome + ' (' + gx.corto + ')';
+    vista.y = st.G[1];
+    aggiornaPannello(); richiedi();
+  }
+  function mostraGalassia(gx){ volaA(gx.c[0], gx.c[2], gx.c[1], gx.R * 2.8 * Math.max(1, LW / LH)); }
+  { // pulsanti: tutte le galassie vicine, e una per una
+    const b = document.createElement('button');
+    b.className = 'secondario'; b.textContent = 'Altre galassie'; b.id = 'mgAltre';
+    const tutta = el.querySelector('#mgTutta'); tutta.parentNode.insertBefore(b, tutta.nextSibling);
+    const M31 = GALASSIE.find(q => q.corto === 'Andromeda');
+    b.onclick = () => volaA(M31.c[0] / 2, M31.c[2] / 2, 0, 1.25 * Math.hypot(M31.c[0], M31.c[2]) * Math.max(1, LW / LH));
+    const t = document.createElement('div'); t.style.marginTop = '8px'; t.innerHTML = '<b>Altre galassie</b> (clicca per andarci):';
+    const box = document.createElement('div'); box.id = 'mgGalassie';
+    const fam = el.querySelector('#mgFamose'); fam.parentNode.insertBefore(t, fam.nextSibling); t.parentNode.insertBefore(box, t.nextSibling);
+    for (const gx of GALASSIE){
+      const c = document.createElement('span');
+      c.className = 'mgChip'; c.textContent = gx.corto; c.title = gx.nome;
+      c.onclick = () => { scegliGalassia(gx); mostraGalassia(gx); };
+      box.appendChild(c);
+    }
+  }
+
+  // da vicino, finché le stelle vere sono troppe da leggere: puntini stimati dalla luce della galassia (come per la Via Lattea)
+  function stimaGalassie(alfa){
+    if (alfa < 0.03 || vista.w > 40000) return;
+    const lato = 5.5 / kpx, xA = vista.x - LH / 2 / kpx, xB = vista.x + LH / 2 / kpx, zA = vista.z - LW / 2 / kpx, zB = vista.z + LW / 2 / kpx;
+    const liv = Math.round(Math.log2(lato) * 4);
+    for (const gx of GALASSIE){
+      if (Math.abs(gx.c[1] - vista.y) > gx.rb) continue;
+      if (gx.c[0] + gx.rb < xA || gx.c[0] - gx.rb > xB || gx.c[2] + gx.rb < zA || gx.c[2] - gx.rb > zB) continue;
+      const im = immagineGalassia(gx), N = im.width, sig = im.sig, rb = gx.rb;
+      // da (x, z) della mappa a (u, v) del disco: si inverte la proiezione
+      const [p, q, r2, t] = gx.disco ? [gx.e1[0], gx.e2[0], gx.e1[2], gx.e2[2]] : [1, 0, 0, 1], det = p * t - q * r2;
+      if (Math.abs(det) < 1e-6) continue;
+      const i0 = Math.floor(Math.max(xA, gx.c[0] - rb) / lato), i1 = Math.floor(Math.min(xB, gx.c[0] + rb) / lato);
+      const j0 = Math.floor(Math.max(zA, gx.c[2] - rb) / lato), j1 = Math.floor(Math.min(zB, gx.c[2] + rb) / lato);
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) > 60000) continue;
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++){
+        const h = hashI(i, j, liv + 1000 * gx.k);
+        const x = (i + ((h >>> 8) & 255) / 256) * lato, z = (j + ((h >>> 16) & 255) / 256) * lato;
+        const dx = x - gx.c[0], dz = z - gx.c[2], u = (t * dx - q * dz) / det, v = (p * dz - r2 * dx) / det;
+        const fu = (u + rb) / (2 * rb) * N - 0.5, fv = (v + rb) / (2 * rb) * N - 0.5;
+        if (!(fu >= 0 && fv >= 0 && fu < N - 1 && fv < N - 1)) continue;
+        const s0 = sig[(fv | 0) * N + (fu | 0)];
+        if (s0 <= 0.02) continue;
+        const b = luce(s0);
+        if ((h & 255) / 256 > b * 0.95) continue;
+        const uu = (h >>> 24) / 256, Lm = (55 + 200 * uu * uu * uu) * (0.45 + 0.55 * b) * alfa;
+        let cr = 1, cg = 0.93, cb = 0.84;
+        if (uu < 0.12){ cr = 1; cg = 0.7; cb = 0.5; } else if (uu > 0.93){ cr = 0.72; cg = 0.82; cb = 1; }
+        puntino(sX(z), sY(x), cr * Lm, cg * Lm, cb * Lm);
+      }
+    }
+  }
+
   // ---------- Disegno ----------
   let sogliaL = 1400, sogliaP = 110, tempoMedio = 16;      // sotto queste larghezze (anni luce) compaiono le stelle vere
   function disegnaGal(){
@@ -4105,6 +4692,7 @@ let mappaGalAperta = false;
     const ingr = (LW / vista.w) / (imgGrana.width / (2 * ES)), aGrana = 1 - liscio(ingr, 1.1, 2.2);
     disegnaImmagine(imgLiscia, aImg * (1 - aGrana));
     disegnaImmagine(imgGrana, aImg * aGrana);
+    disegnaGalassie();
     // 2) puntini: la stima, poi le stelle vere (prima le luminose, da vicino anche le piccole)
     buf.fill(0);
     const cE = vista.w < W_ESTREME ? celleLivello(2) : null;
@@ -4113,6 +4701,7 @@ let mappaGalAperta = false;
     let aStima = cL ? liscio(vista.w, sogliaL * 0.6, sogliaL) : 1;
     if (cP) aStima *= liscio(vista.w, sogliaP * 0.6, sogliaP);   // da vicino ci sono già quasi tutte le stelle vere
     if (aStima > 0.01) stima(aStima);
+    stimaGalassie(aStima);   // lo stesso per le altre galassie
     let completo = true;
     completo = stelleVere(cE, 1) && completo;
     completo = stelleVere(cL, 1 - aStima * 0.7) && completo;
@@ -4168,7 +4757,7 @@ let mappaGalAperta = false;
     gS.strokeStyle = '#fff'; gS.lineWidth = 1.5;
     gS.beginPath(); gS.arc(sopra.x, sopra.y, Math.min(sopra.rp, 60) + 5, 0, 7); gS.stroke();
     const o = sopra.o, st = sopra.st;
-    tip.innerHTML = `<b>${escHtml(o.nome)}</b><br>${infoDi(o, st)}<br>${distTesto(distanzaDaTe(o, st))} da te`;
+    tip.innerHTML = sopra.t === 'galassia' ? infoGalassia(o) : `<b>${escHtml(o.nome)}</b><br>${infoDi(o, st)}<br>${distTesto(distanzaDaTe(o, st))} da te`;
     tip.style.display = 'block';
     const w = tip.offsetWidth, h = tip.offsetHeight;
     tip.style.left = Math.min(LW - w - 6, mouse.x + 16) + 'px';
@@ -4188,14 +4777,14 @@ let mappaGalAperta = false;
   }
   function zoomVerso(mx, my, f){
     volo = null;
-    const w2 = limita(vista.w * f, W_MIN, wTutta() * 1.5), ff = w2 / vista.w;
+    const w2 = limita(vista.w * f, W_MIN, W_MAX_MAPPA), ff = w2 / vista.w;
     const z = vista.z + (mx - LW / 2) / kpx, x = vista.x - (my - LH / 2) / kpx;    // il punto sotto il mouse resta fermo
     vista.z = z - (z - vista.z) * ff; vista.x = x - (x - vista.x) * ff; vista.w = w2;
     limitaVista(); richiedi();
   }
   // volo animato verso un punto: se è lontano, prima ci si allontana per vedere dove si va
   function volaA(x, z, y, w){
-    const da = {x: vista.x, z: vista.z, y: vista.y, w: vista.w}, a = {x, z, y, w: limita(w, W_MIN, wTutta() * 1.5)};
+    const da = {x: vista.x, z: vista.z, y: vista.y, w: vista.w}, a = {x, z, y, w: limita(w, W_MIN, W_MAX_MAPPA)};
     const dist = Math.hypot(x - da.x, z - da.z), wAlto = dist * 1.6;
     const fasi = [];
     if (wAlto > Math.max(da.w, a.w) * 1.5){
@@ -4241,6 +4830,7 @@ let mappaGalAperta = false;
     volaA(x, z, (st && st.G ? st.G[1] : vista.y), larghezzaPer(o, st) * Math.max(1, LW / LH));
   }
   function entra(p){
+    if (p.t === 'galassia') return mostraGalassia(p.o);
     const o = p.o, st = p.st;
     // doppio clic su un pianeta: le sue lune; su una luna: il suo pianeta; su una stella: i suoi pianeti
     if (p.t === 'corpo' && o.padreC) return mostra(o.padreC, st);
@@ -4351,6 +4941,105 @@ let mappaGalAperta = false;
   } catch(e){}
   // mentre la mappa è aperta non serve disegnare il mondo 3D dietro (è coperto): il computer respira
   try { const renderPrima = renderizza; renderizza = function(){ if (!mappaGalAperta) renderPrima(); }; } catch(e){}
+})();
+// ---------- Teletrasporto (24 dic) ----------
+// Porta il giocatore vicino alla destinazione scelta (puntino azzurro, mappa M o mappa G): pianeta, luna o stella,
+// anche in un altro sistema della galassia. Si arriva in volo, dalla parte illuminata, guardando il corpo.
+// Tasto T nel gioco, pulsante "Teletrasportati" nelle due mappe.
+const teletrasporto = (function(){
+  const _d = new THREE.Vector3(), _s = new THREE.Vector3(), _u = new THREE.Vector3(), _r = new THREE.Vector3(), _f = new THREE.Vector3();
+  function nelSolare(){   // torna nel Sistema solare (Terra al centro del mondo, che gira)
+    if (!sistema) return;
+    disattivaSistema();
+    sistema = null; STELLA = STELLA_SOLE;
+    origineG[0] = SOLE_G[0]; origineG[1] = SOLE_G[1]; origineG[2] = SOLE_G[2];
+    gruppoSolare.visible = true;
+    sole.color.set(0xfff4e6); bagliore.material.color.set(0xffffff); bagliore.visible = true;
+  }
+  function nelSistema(st){   // entra nel sistema di una stella della galassia: la stella diventa il centro del mondo
+    if (sistema && sistema.id === st.id && corpiSistema.length){ creaPianeti(); return; }
+    disattivaSistema();
+    // qF resta quello di adesso (fuori dal Sistema solare il mondo non gira): basta spostare il centro
+    origineG[0] = st.G[0]; origineG[1] = st.G[1]; origineG[2] = st.G[2];
+    offF.set(0, 0, 0); qFinv.copy(qF).invert();
+    sistema = st;
+    gruppoSolare.visible = false;
+    attivaSistema(st);
+    creaPianeti();
+  }
+  // da "obiettivo" al corpo vero su cui andare (dopo essere entrati nel suo sistema)
+  function trovaCorpo(o){
+    if (!o) return null;
+    if (o.corpo) o = o.corpo;   // segnale su un corpo di un sistema lasciato
+    if (CORPI.includes(o)){ nelSolare(); aggiornaSistema(); aggiornaSistema(); return o; }
+    const st = o.gal ? o.suaStella : o.suaStella || o.eStella;
+    const g = o.gal || o;
+    if (!st) return null;
+    if (st.sole || st.id === 'sole'){ nelSolare(); aggiornaSistema(); aggiornaSistema(); return g === st || g.sole ? SOLE : (corpoDi[g.nome] || SOLE); }
+    nelSistema(st);
+    aggiornaSistema();
+    if (g === st || g.id === st.id || g.eStella) return corpiSistema[0];
+    return corpiSistema.find(c => c.nome === g.nome && (c.padreN || null) === (g.padreN || null)) || corpiSistema.find(c => c.nome === g.nome) || corpiSistema[0];
+  }
+  function vai(){
+    const o = obiettivo;
+    if (!o){ avviso('Prima scegli una destinazione sulla mappa (M o G): poi premi T o "Teletrasportati"', 4000); return false; }
+    if (suoloDi) staccaSuolo();
+    suCorpo = null;
+    const c = trovaCorpo(o);
+    if (!c || !c.w){ avviso('Non posso teletrasportarti lì', 3000); return false; }
+    const eStella = !!(c.sole || c.stella);
+    // da che parte arrivare: dalla parte illuminata (verso la stella); per le stelle dalla parte da cui arrivavi
+    if (eStella) _d.copy(pos).sub(c.w);
+    else _d.copy(c.terra || c === TERRA ? SOLE.w : (sistema ? corpiSistema[0].w : SOLE.w)).sub(c.w);
+    if (_d.lengthSq() < 1e-6 || !isFinite(_d.x)) _d.set(1, 0, 0);
+    _d.normalize();
+    _u.set(0, 1, 0).applyQuaternion(qCorpo(c));   // un po' sopra l'equatore, così si vede anche dove fa notte
+    _d.addScaledVector(_u, 0.35).normalize();
+    const dist = c.raggio * (eStella ? 3 : 1.8);
+    pos.copy(c.w).addScaledVector(_d, dist);
+    // in volo, fermo, guardando il centro del corpo
+    volo = true; aTerra = false; velSu = 0; velV.set(0, 0, 0);
+    spintaVolo = 1; tVoloContinuo = 0; mouseX = mouseY = 0;
+    _f.copy(_d).negate();
+    _s.copy(_u).addScaledVector(_f, -_u.dot(_f));
+    if (_s.lengthSq() < 1e-6) _s.set(0, 0, 1).addScaledVector(_f, -_f.z);
+    _s.normalize();
+    _r.crossVectors(_s, _f);
+    orient.setFromRotationMatrix(mBase.makeBasis(_r, _s, _f));
+    assiVolo();
+    rif.copy(_f); guarda.copy(_f); su.copy(_s);
+    for (const k in tasti) tasti[k] = false;
+    aggiornaVicine(true);
+    cieloStelle.gFatto[0] = NaN;
+    if (typeof cieloLontano !== 'undefined') cieloLontano.daRifare = true;
+    ultimoTesto = '';
+    orologio.getDelta();
+    avviso(`Teletrasportato vicino a ${c.nome}` + (c.atterrabile !== false && !eStella ? ': vola avanti con W per atterrare' : ''), 4500);
+    return true;
+  }
+  // pulsanti nelle mappe
+  const bM = document.createElement('button');
+  bM.textContent = 'Teletrasportati'; bM.id = 'bTele';
+  const bSp = document.getElementById('bSpegni');
+  bSp.parentNode.insertBefore(bM, bSp);
+  bM.onclick = () => { if (!obiettivo){ avviso('Prima clicca un pianeta, una luna o il Sole', 3000); return; } chiudiMappa(); vai(); };
+  const riga = document.querySelector('#mappaGal .mgRiga');
+  if (riga){
+    const bG = document.createElement('button');
+    bG.textContent = 'Teletrasportati'; bG.id = 'mgTele';
+    riga.appendChild(bG);
+    bG.onclick = () => { if (!obiettivo) return; document.getElementById('mgChiudi').click(); vai(); };
+    setInterval(() => { bG.disabled = !obiettivo; bM.disabled = !obiettivo; }, 300);
+  }
+  // tasto T nel gioco
+  addEventListener('keydown', e => {
+    if (e.code !== 'KeyT' || e.repeat || inPausa || mappaAperta || mappaGalAperta) return;
+    vai();
+  });
+  const info = document.getElementById('info');
+  info.innerHTML = info.innerHTML.replace('G: mappa della Via Lattea<br>', 'G: mappa della Via Lattea<br>T: teletrasportati alla destinazione (puntino azzurro)<br>');
+  return {vai, trovaCorpo};
 })();
 apriMenu();
 ciclo();
