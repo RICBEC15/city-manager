@@ -9133,6 +9133,197 @@ const navi = (function(){
     }
   }
 
+  // ==== MERIDIAN INIZIO ====
+  // =====================================================================
+  // ---------- 11) navi generazionali "Meridian": la nave del video e altre 4 nello stesso stile ----------
+  // =====================================================================
+  // Com'è fatta la Meridian del video (dalla prua alla poppa): uno scudo a disco color sabbia largo 1,5 km;
+  // subito dietro la città, un cilindro scuro di 500 m pieno di finestre che gira per fare la gravità, chiuso
+  // dietro da una cupola con l'antenna; una spina lunghissima (tubo con i giunti a fasce e un traliccio
+  // sottile attorno); il blocco dei motori: una gabbia rettangolare di travi con dentro 4 file di 5 serbatoi
+  // sferici bianchi (2,7 km), 4 grandi radiatori rossi da 750 m e, in fondo, 4 motori a fusione a croce (1 km).
+  // Le altre 4 cambiano solo quante città, file di serbatoi e motori hanno. Tutto si misura in "u", il
+  // diametro della città (u = circa 470 m nella Meridian).
+  STILI.meridiana = {nome: 'grafite, bianco e rosso', scafo: '#3a3d43', scafo2: '#f4f3ee', accento: '#c8442e', motore: 0x9ccfff, luci: 0xfff2dc};
+  const MERIDIANE = [
+    // città in fila, file di serbatoi (larghe × alte), serbatoi per fila, motori, radiatori, spina (in u)
+    {citta: 1, fx: 2, fy: 1, sfere: 4, motori: 2, radiatori: 2, spina: 6},     // Meridian Piccola
+    {citta: 1, fx: 2, fy: 2, sfere: 5, motori: 4, radiatori: 4, spina: 11},    // Meridian (la nave del video)
+    {citta: 2, fx: 3, fy: 3, sfere: 6, motori: 5, radiatori: 4, spina: 12},    // Meridian Grande
+    {citta: 3, fx: 4, fy: 4, sfere: 7, motori: 9, radiatori: 8, spina: 13},    // Meridian Gigante
+    {citta: 4, fx: 5, fy: 5, sfere: 8, motori: 13, radiatori: 8, spina: 14}    // Meridian Colossale
+  ];
+  function lunghezzaMeridiana(c){ return 0.06 + c.citta + (c.citta - 1) * 0.12 + 0.3 + c.spina + 0.2 + c.sfere * 1.15 + 1.2 + 0.4; }   // in u
+  function meridiana(P, C, d, r, K, out){
+    const c = MERIDIANE[d.variante], L = d.L, u = L / lunghezzaMeridiana(c), Rh = u / 2;
+    const sabbia = [0.72, 0.6, 0.42], sabbiaScura = [0.55, 0.45, 0.31], grigioScudo = [0.24, 0.25, 0.27];
+    let z = L / 2;   // si costruisce dalla prua (+Z) verso la poppa
+    // ---- lo scudo a disco ----
+    const ts = 0.06 * u, cw = c.fx * 1.15 * u + 0.2 * u, ch = c.fy * 1.15 * u + 0.2 * u;
+    const Rs = Math.max(1.55 * u, 0.62 * Math.hypot(cw, ch));
+    const zS = z - ts;   // faccia dietro dello scudo
+    P.geo('container', (() => { const g = new THREE.LatheGeometry([[0.0001, ts], [Rs * 0.35, ts * 0.92], [Rs * 0.97, ts * 0.45], [Rs, ts * 0.3], [Rs, 0], [Rh * 0.9, 0]].reverse().map(([a, b]) => new THREE.Vector2(a, b)), 64); g.rotateX(Math.PI / 2); return g; })(), matrice(0, 0, zS), sabbia);
+    // pannelli a spicchi sulla faccia dietro (righe scure) e anello scuro attorno alla città
+    for (let k = 0; k < 48; k++){
+      const a = k / 48 * Math.PI * 2, rm = (Rh * 1.4 + Rs) / 2, lr = Rs - Rh * 1.4;
+      P.box('scuro', Math.cos(a) * rm, Math.sin(a) * rm, zS - 0.002 * u, lr, 0.004 * u, 0.004 * u, 0, 0, a);
+    }
+    for (let k = 1; k <= 3; k++) P.toro('scuro', 0, 0, zS - 0.002 * u, Rh * 1.4 + (Rs - Rh * 1.4) * k / 4, 0.003 * u, 64, 3);
+    P.geo('container', new THREE.RingGeometry(Rh * 1.02, Rh * 1.4, 48, 1), matrice(0, 0, zS - 0.003 * u, 0, Math.PI, 0), grigioScudo);
+    for (let k = 0; k < 24; k++){   // lastre di un altro colore sulla faccia davanti
+      const a = r() * Math.PI * 2, rr = Rs * (0.3 + r() * 0.6), w = u * (0.08 + r() * 0.12);
+      P.geo('container', new THREE.BoxGeometry(w, w * 0.6, 0.01 * u), matrice(Math.cos(a) * rr, Math.sin(a) * rr, zS + ts * (1 - 0.6 * rr / Rs) + 0.004 * u, 0, 0, a), r() < 0.5 ? sabbiaScura : [0.8, 0.7, 0.52]);
+    }
+    for (let k = 0; k < 8; k++){ const a = k / 8 * Math.PI * 2; K.luce(Math.cos(a) * Rs * 1.002, Math.sin(a) * Rs * 1.002, zS + ts * 0.15, k % 2 ? 0xff3020 : 0xffffff, k % 2 === 0); }
+    // ---- il ponte di comando: una cabina con i vetri al centro dello scudo, davanti ----
+    const fP = Math.max(1, u / 470), pw = 16 * fP, ph = 7 * fP, pd = 14 * fP, zPf = z - ts * 0.05 + pd;   // prua della cabina
+    P.box('scafo2', 0, 0, zPf - pd / 2, pw, ph, pd);
+    P.box('vetro', 0, 0.4, zPf + 0.06, 12.4, 2.2, 0.06);
+    P.box('scuro', 0, 0.4 + 1.25, zPf + 0.05, 13, 0.25, 0.12); P.box('scuro', 0, 0.4 - 1.25, zPf + 0.05, 13, 0.25, 0.12);
+    K.antenna(pw * 0.3, ph / 2, zPf - pd * 0.6, 6 * fP);
+    const ponte = stanza(out.I, -6, 6, -1.5, 1.6, zPf - 10.3, zPf - 0.3, 'ponte', {area: 'Ponte di comando'});
+    ponte.finestre.push({asse: 'z', segno: 1, r: [ponte.x0 + 0.3, ponte.x1 - 0.3, -1.5 + 0.9, 1.6 - 0.15]});
+    trasporto(out.I, ponte.x1 - 0.35, -1.5, ponte.z0 + 2.2, 'Ponte di comando', ponte.x1 - 1.6, ponte.z0 + 2.2, -Math.PI / 2);
+    out.occhio = V3(0, -1.5 + 1.3, zPf - 1.4);
+    // ---- le città: cilindri scuri pieni di finestre, che girano (anello) ----
+    const A = new Pezzi(), citta = [];
+    z = zS;
+    for (let i = 0; i < c.citta; i++){
+      const z1 = z, z0 = z - u;
+      citta.push({z0, z1});
+      A.cil('scafo', 0, 0, (z0 + z1) / 2, Rh, Rh, u, 64, 0, 0, 0, true);
+      A.toro('scuro', 0, 0, z1 - 0.01 * u, Rh, 0.012 * u, 64, 6); A.toro('scuro', 0, 0, z0 + 0.01 * u, Rh, 0.012 * u, 64, 6);
+      for (let k = 1; k < 4; k++) A.toro('scafo2', 0, 0, z0 + u * k / 4, Rh * 1.002, 0.004 * u, 64, 4);
+      // finestre a gruppetti (come nel video: tante righe di rettangoli accesi)
+      const nA = c.citta > 1 ? 48 : 56, nZ = c.citta > 1 ? 16 : 22;
+      for (let a = 0; a < nA; a++) for (let j = 0; j < nZ; j++){
+        if (((a * 7 + j * 3 + i * 5) % 11) < 3 || r() < 0.18) continue;   // pareti cieche qua e là
+        const th = (a + 0.5) / nA * Math.PI * 2, zz = z0 + u * (j + 0.5) / nZ;
+        A.box('finestre', Math.cos(th) * Rh * 1.004, Math.sin(th) * Rh * 1.004, zz, 0.006 * u, Rh * 2 * Math.PI / nA * 0.55, u / nZ * 0.5, 0, 0, th);
+      }
+      if (i < c.citta - 1){   // collegamento tra due città
+        P.cil('scafo2', 0, 0, z0 - 0.06 * u, Rh * 0.45, Rh * 0.45, 0.12 * u, 32);
+        for (let k = 0; k < 6; k++){ const a = k / 6 * Math.PI * 2; P.cilVerso('metallo', V3(Math.cos(a) * Rh * 0.45, Math.sin(a) * Rh * 0.45, z0), V3(Math.cos(a) * Rh * 0.45, Math.sin(a) * Rh * 0.45, z0 - 0.12 * u), 0.01 * u, 6); }
+      }
+      z = z0 - (i < c.citta - 1 ? 0.12 * u : 0);
+    }
+    // la cupola dietro l'ultima città (gira con lei) con due lucine rame
+    A.sfera('scafo', 0, 0, z, Rh, 1, 1, 0.6, 40);
+    A.toro('scuro', 0, 0, z - 0.3 * u * 0.55, Rh * 0.45, 0.01 * u, 40, 4);
+    for (const s of [1, -1]) A.sfera('oro', s * Rh * 0.35, Rh * 0.2, z - 0.24 * u, 0.025 * u, 1, 1, 1, 10);
+    out.anello = {P: A, z: 0, velocita: Math.sqrt(9.81 / Rh)};   // giro vero per avere 1 g sul pavimento della città (più grande = più piano)
+    const zCupola = z - 0.3 * u;
+    // ---- la spina: tubo con i giunti a fasce e un traliccio sottile attorno ----
+    const rsp = 0.028 * u, zSp1 = zCupola + 0.02 * u, zSp0 = zCupola - c.spina * u;
+    P.cil('metallo', 0, 0, (zSp0 + zSp1) / 2, rsp, rsp, zSp1 - zSp0, 16);
+    K.antenna(0, rsp, zSp1 - 0.1 * u, 0.12 * u);
+    const nG = Math.round(c.spina / 0.7);
+    for (let k = 0; k <= nG; k++){
+      const zz = zSp0 + (zSp1 - zSp0) * k / nG;
+      P.cil('scuro', 0, 0, zz, rsp * 1.35, rsp * 1.35, 0.05 * u, 16);
+      P.cil('oro', 0, 0, zz, rsp * 1.4, rsp * 1.4, 0.016 * u, 16);
+      for (const dz of [-0.035, 0.035]) P.toro('accento', 0, 0, zz + dz * u, rsp * 1.12, rsp * 0.12, 16, 4);
+    }
+    {   // traliccio triangolare attorno alla spina
+      const rt = rsp * 3.2, nT = Math.round(c.spina / 0.35), pt = (k, zz) => V3(Math.cos(k / 3 * Math.PI * 2 + 0.5) * rt, Math.sin(k / 3 * Math.PI * 2 + 0.5) * rt, zz);
+      for (let k = 0; k < 3; k++) P.cilVerso('metallo', pt(k, zSp0), pt(k, zSp1), rsp * 0.1, 4);
+      for (let i = 0; i < nT; i++){
+        const za = zSp0 + (zSp1 - zSp0) * i / nT, zb = zSp0 + (zSp1 - zSp0) * (i + 1) / nT;
+        for (let k = 0; k < 3; k++){ P.cilVerso('metallo', pt(k, za), pt((k + 1) % 3, za), rsp * 0.06, 3); P.cilVerso('metallo', pt(k, za), pt((k + 1) % 3, zb), rsp * 0.05, 3); }
+      }
+    }
+    for (let k = 1; k < 6; k++) K.luce(rsp * 1.5, 0, zSp0 + (zSp1 - zSp0) * k / 6, 0xffffff, true);
+    // ---- il modulo di controllo dei motori (con la sala macchine dentro), davanti alla gabbia ----
+    const mw = Math.max(30, 0.28 * u), mh = Math.max(14, 0.18 * u), md = 0.2 * u, zM1 = zSp0, zM0 = zSp0 - md;
+    P.box('scafo2', 0, 0, (zM0 + zM1) / 2, mw, mh, md);
+    for (const s of [1, -1]){ P.box('scuro', s * mw / 2, 0, (zM0 + zM1) / 2, 0.01 * u, mh * 0.7, md * 0.8); P.box('finestre', s * (mw / 2 + 0.005 * u), mh * 0.2, (zM0 + zM1) / 2, 0.004 * u, mh * 0.08, md * 0.7); }
+    P.box('accento', 0, mh / 2, (zM0 + zM1) / 2, mw * 0.3, 0.01 * u, md * 0.9);
+    const lMac = Math.min(md - 2, 40);
+    sala(out.I, Math.min(mw / 2 - 1.5, 14), -mh * 0.25, Math.min(9, mh * 0.6), (zM0 + zM1) / 2 - lMac / 2, (zM0 + zM1) / 2 + lMac / 2, 'macchine', 'Sala macchine');
+    // ---- la gabbia dei serbatoi: travi bianche con dentro le file di sfere ----
+    const zC1 = zM0, cl = c.sfere * 1.15 * u, zC0 = zC1 - cl, tb = 0.012 * u;
+    const ang = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([p, q]) => [p * cw / 2, q * ch / 2]);
+    for (const [x, y] of ang) P.cilVerso('scafo2', V3(x, y, zC0), V3(x, y, zC1), tb * 1.6, 6);
+    for (let i = 0; i <= c.sfere; i++){
+      const zz = zC0 + cl * i / c.sfere;
+      for (let k = 0; k < 4; k++){ const [x0, y0] = ang[k], [x1, y1] = ang[(k + 1) % 4]; P.cilVerso('scafo2', V3(x0, y0, zz), V3(x1, y1, zz), tb, 5); }
+      if (i < c.sfere) for (let k = 0; k < 4; k++){ const [x0, y0] = ang[k], [x1, y1] = ang[(k + 1) % 4]; P.cilVerso('metallo', V3(x0, y0, zz), V3(x1, y1, zz + cl / c.sfere), tb * 0.6, 4); }
+    }
+    // travi interne della griglia (tra una fila e l'altra), solo davanti e dietro
+    for (const zz of [zC0, zC1]){
+      for (let i = 1; i < c.fx; i++){ const x = -cw / 2 + 0.1 * u + i * 1.15 * u; P.cilVerso('scafo2', V3(x, -ch / 2, zz), V3(x, ch / 2, zz), tb * 0.8, 4); }
+      for (let j = 1; j < c.fy; j++){ const y = -ch / 2 + 0.1 * u + j * 1.15 * u; P.cilVerso('scafo2', V3(-cw / 2, y, zz), V3(cw / 2, y, zz), tb * 0.8, 4); }
+    }
+    for (const [x, y] of ang){ K.luce(x * 1.003, y * 1.003, zC1, 0xff2a20, true); K.luce(x * 1.003, y * 1.003, zC0, 0xff2a20, true); }
+    // le file di serbatoi sferici (ognuna nel suo telaio piatto)
+    const rS = 0.5 * u, sfSeg = c.fx * c.fy > 9 ? 14 : 18;
+    for (let i = 0; i < c.fx; i++) for (let j = 0; j < c.fy; j++){
+      const x = -cw / 2 + 0.1 * u + (i + 0.5) * 1.15 * u, y = -ch / 2 + 0.1 * u + (j + 0.5) * 1.15 * u;
+      for (const s of [1, -1]) P.cilVerso('scafo2', V3(x + s * rS * 0.9, y - rS * 0.55, zC0 + 0.05 * u), V3(x + s * rS * 0.9, y - rS * 0.55, zC1 - 0.05 * u), tb * 0.9, 5);
+      P.cilVerso('scafo2', V3(x, y - rS * 0.98, zC0 + 0.05 * u), V3(x, y - rS * 0.98, zC1 - 0.05 * u), tb * 0.9, 5);
+      for (let k = 0; k < c.sfere; k++){
+        const zz = zC0 + (k + 0.5) * 1.15 * u;
+        P.sfera('scafo2', x, y, zz, rS, 1, 1, 1, sfSeg);
+        P.toro('metallo', x, y, zz, rS * 1.002, rS * 0.012, sfSeg + 6, 3, 0, Math.PI / 2, 0);   // la saldatura
+        P.box('scuro', x, y - rS * 0.62, zz, rS * 0.5, rS * 0.18, rS * 0.5);                     // il portello del serbatoio
+        if (k < c.sfere - 1) P.cilVerso('metallo', V3(x, y, zz + rS * 0.95), V3(x, y, zz + 1.15 * u - rS * 0.95), rS * 0.06, 6);
+        for (const s of [1, -1]) P.cilVerso('scafo2', V3(x + s * rS * 0.9, y - rS * 0.55, zz), V3(x + s * rS * 0.7, y - rS * 0.4, zz), tb * 0.7, 4);
+      }
+    }
+    // ---- i radiatori rossi (pannelli a lamelle), a raggiera attorno alla gabbia ----
+    const lr = 1.6 * u, zR = (zC0 + zC1) / 2;
+    for (let k = 0; k < c.radiatori; k++){
+      const a = c.radiatori === 2 ? (k ? Math.PI : 0) : (k + 0.5) / c.radiatori * Math.PI * 2;
+      const r0 = Math.min(cw, ch) / 2 * (c.radiatori === 2 ? 1 : 1.25) + 0.05 * u, pz = new Pezzi(), sp = 0.012 * u;
+      pz.box('accento', r0 + lr / 2, 0, 0, lr, sp, lr);
+      const n = 14;
+      for (let i = 0; i <= n; i++) pz.box('scuro', r0 + lr / 2, 0, -lr / 2 + i * lr / n, lr, sp * 1.8, 0.008 * u);
+      pz.box('scafo2', r0 + lr / 2, 0, 0, 0.01 * u, sp * 2.2, lr * 1.02);
+      pz.box('scafo2', r0, 0, 0, 0.03 * u, sp * 3, lr * 1.04);
+      pz.cilVerso('scafo2', V3(r0 * 0.7, 0, 0), V3(r0, 0, 0), 0.02 * u, 6);
+      unisci(P, pz, matrice(0, 0, zR, 0, 0, a));
+    }
+    // ---- i motori a fusione, dietro la gabbia ----
+    const posM = [];
+    if (c.motori === 2) posM.push([cw * 0.25, 0], [-cw * 0.25, 0]);
+    else if (c.motori === 4) for (let k = 0; k < 4; k++){ const a = k / 4 * Math.PI * 2 + Math.PI / 2; posM.push([Math.cos(a) * 0.72 * u, Math.sin(a) * 0.72 * u]); }
+    else { posM.push([0, 0]); const n = c.motori - 1, rr = Math.min(cw, ch) * 0.34; for (let k = 0; k < n; k++){ const a = k / n * Math.PI * 2 + Math.PI / 2; posM.push([Math.cos(a) * rr, Math.sin(a) * rr]); } }
+    const rM = c.motori === 2 ? 0.34 * u : c.motori === 4 ? 0.32 * u : Math.min(0.34 * u, Math.min(cw, ch) * 0.34 * Math.sin(Math.PI / (c.motori - 1)) * 0.9);
+    const lM = 1.2 * u, zE1 = zC0, zE0 = zE1 - lM;
+    P.box('scafo2', 0, 0, zE1 - 0.03 * u, cw * 0.96, ch * 0.96, 0.03 * u);   // la piastra che regge i motori
+    for (const [x, y] of posM){
+      const pz = new Pezzi();
+      pz.cil('scuro', 0, 0, -lM * 0.5, rM, rM, lM * 0.86, 28);                                     // il tamburo
+      for (const t of [0.12, 0.88]) pz.cil('metallo', 0, 0, -lM * t, rM * 1.18, rM * 1.18, 0.05 * u, 32);   // i dischi alle due estremità
+      for (let k = 0; k < 4; k++) pz.toro('scafo2', 0, 0, -lM * (0.25 + k * 0.16), rM * 1.01, rM * 0.035, 28, 4);
+      for (let k = 0; k < 12; k++){   // pannelli arancio e bianchi sul tamburo (come le bobine del video)
+        const a = k / 12 * Math.PI * 2;
+        pz.box(k % 3 ? 'scafo2' : 'oro', Math.cos(a) * rM * 1.01, Math.sin(a) * rM * 1.01, -lM * 0.5, rM * 0.3, rM * 0.04, lM * 0.5, 0, 0, a + Math.PI / 2);
+        pz.box('accento', Math.cos(a + 0.26) * rM * 1.02, Math.sin(a + 0.26) * rM * 1.02, -lM * 0.42, rM * 0.08, rM * 0.05, lM * 0.25, 0, 0, a + 0.26 + Math.PI / 2);
+      }
+      for (let k = 0; k < 6; k++){ const a = k / 6 * Math.PI * 2; pz.cilVerso('metallo', V3(Math.cos(a) * rM * 0.8, Math.sin(a) * rM * 0.8, 0), V3(Math.cos(a) * rM * 0.3, Math.sin(a) * rM * 0.3, -lM * 0.08), 0.01 * u, 4); }
+      unisci(P, pz, matrice(x, y, zE1, 0, 0, 0));
+      // l'ugello magnetico
+      K.ugello(x, y, zE0 - rM * 0.5, rM * 0.85, rM * 0.7);
+    }
+    out.yPiede = null;
+    // la "forma" della nave per le funzioni comuni: la città (per l'uscita sul fianco)
+    out.sez = sezioni(L, [[(citta[0].z0 + L / 2) / L, Rh, Rh, Rh, 0, 2], [(citta[0].z1 + L / 2) / L, Rh, Rh, Rh, 0, 2]]);
+    out.scritta = null;
+    // ---- dentro: in ogni città un quartiere su più ponti e un parco con gli alberi ----
+    const hxQ = Math.min(Rh * 0.75, 22), nPonti = 3, y0Q = -ALTEZZA_PONTE * (nPonti / 2);
+    citta.forEach((ct, i) => {
+      const nome = c.citta > 1 ? 'Città ' + (i + 1) : 'Città';
+      const lq = Math.min(u * 0.45, 90), zq1 = ct.z1 - Math.min(u * 0.05, 20), zq0 = zq1 - lq;
+      if (i < 2) pianifica(out.I, {hx: hxQ, y0: y0Q, ponti: i ? 2 : nPonti, z0: zq0, z1: zq1}, {centro: 'mensa', poppa: 'riunioni',
+        stanze: ['alloggi', 'cucina', 'infermeria', 'laboratorio', 'officina', 'alloggi', 'palestra', 'dormitorio', 'bar', 'comunicazioni', 'alloggi', 'osservatorio', 'magazzino', 'alloggi', 'suite', 'dormitorio'],
+        portello: i === 0, ascensore: true, area: nome, xScafo: (zz, y) => Math.sqrt(Math.max(0, Rh * Rh - y * y))}, r);
+      const lp = Math.min(u * 0.3, 42), zp1 = zq0 - 6, zp0 = zp1 - lp;
+      if (i < 2 && zp0 > ct.z0 + 2) sala(out.I, Math.min(hxQ, 15), y0Q, Math.min(10, Rh * 0.6), zp0, zp1, 'serra', 'Parco e serre · ' + nome);
+    });
+  }
+
+  // ==== MERIDIAN FINE ====
   // =====================================================================
   // ---------- Catalogo: 11 famiglie × 10 navi ----------
   // =====================================================================
@@ -9200,8 +9391,25 @@ const navi = (function(){
       CATALOGO.push({id: fi * 10 + k, fam: fi, famiglia: f, k, nome: f.nomi[k], L, stile: f.stili[k], variante: k % f.varianti, seme: 1 + fi * 100 + k * 13});
     }
   });
+  // ==== MERIDIAN CATALOGO INIZIO ====
+  // ---------- 11) le navi generazionali Meridian (in fondo all'elenco, una famiglia a parte) ----------
+  {
+    const f = {id: 'meridiana', nome: 'Navi generazionali', fn: meridiana, min: 1400, max: 180000, varianti: 5, volo: {agil: 0.1, tRot: 2.8, tAcc: 5, vel: 2},
+      nomi: ['Meridian Piccola', 'Meridian', 'Meridian Grande', 'Meridian Gigante', 'Meridian Colossale'],
+      lungh: [1400, 9300, 26000, 70000, 180000], equip: [1500, 20000, 90000, 400000, 2000000],
+      descr: ['più piccola della Meridian: una città che gira, 2 file di serbatoi e 2 motori',
+              'come la Meridian del video: scudo da 1,5 km, città che gira per la gravità, spina lunga, 20 serbatoi sferici, 4 radiatori rossi e 4 motori a fusione',
+              'più grande della Meridian: due città in fila, 9 file di serbatoi e 5 motori',
+              'molto più grande: tre città in fila, 16 file di serbatoi, 8 radiatori e 9 motori',
+              'la più grande di tutte: quattro città in fila, 25 file di serbatoi, 8 radiatori e 13 motori']};
+    const fi = FAMIGLIE.length;
+    FAMIGLIE.push(f);
+    for (let k = 0; k < 5; k++) CATALOGO.push({id: CATALOGO.length, fam: fi, famiglia: f, k, nome: f.nomi[k], L: f.lungh[k], stile: 'meridiana', variante: k, seme: 1 + fi * 100 + k * 13, equip: f.equip[k]});
+  }
+  // ==== MERIDIAN CATALOGO FINE ====
   function metri(m){ return m >= 1000 ? numIt(m / 1000, 2) + ' km' : numIt(m, m < 100 ? 1 : 0) + ' m'; }
   function equipaggio(def){
+    if (def.equip) return def.equip;
     const L = def.L;
     switch (def.famiglia.id){
       case 'caccia': return def.k % 3 === 2 ? 2 : 1;
@@ -9683,7 +9891,7 @@ const navi = (function(){
     return null;
   }
   function azioneB(){
-    if (!N){ avviso('Non hai ancora una nave: premi N per sceglierne una tra 110', 3500); return; }
+    if (!N){ avviso('Non hai ancora una nave: premi N per sceglierne una tra ' + CATALOGO.length, 3500); return; }
     if (modo === 'pilota'){ if (N.D.I.cabinaSola) esci(); else alzati(); return; }
     if (modo === 'dentro'){
       const I = N.D.I, se = I.sedile;
@@ -10051,7 +10259,7 @@ const navi = (function(){
     modo = null;
     nuovaPrima();
     navePartenza = true;
-    setTimeout(() => { if (N && !modo) avviso('Qui davanti c\'è una navetta: avvicinati e premi B per salire. Con N scegli tra 110 navi spaziali', 6500); }, 5600);
+    setTimeout(() => { if (N && !modo) avviso('Qui davanti c\'è una navetta: avvicinati e premi B per salire. Con N scegli tra ' + CATALOGO.length + ' navi spaziali', 6500); }, 5600);
   };
   // il segnalino "TU": ai comandi segna la nave quando è piccola sullo schermo; a piedi dentro non serve
   const segnoPrima = aggiornaSegno;
@@ -10157,8 +10365,9 @@ const navi = (function(){
   // --- menu delle navi (tasto N): elenco, scheda e anteprima che gira ---
   const SINGOLARE = {caccia: 'Caccia', navetta: 'Navetta', esploratore: 'Esploratore', corvetta: 'Corvetta', cargo: 'Cargo', yacht: 'Yacht',
                      fregata: 'Fregata', industriale: 'Nave', incrociatore: 'Incrociatore', ammiraglia: 'Ammiraglia,', gigante: 'Nave'};
+  SINGOLARE.meridiana = 'Nave generazionale';
   const elMenu = document.createElement('div'); elMenu.id = 'naviMenu';
-  elMenu.innerHTML = `<div class="pan" id="naviLista"><h2>🚀 Navi spaziali</h2><div style="opacity:.7">110 navi, tutte guidabili e con l'interno. Frecce ↑ ↓ per scegliere</div></div>
+  elMenu.innerHTML = `<div class="pan" id="naviLista"><h2>🚀 Navi spaziali</h2><div style="opacity:.7">${CATALOGO.length} navi, tutte guidabili e con l'interno. Frecce ↑ ↓ per scegliere</div></div>
     <div class="pan" id="naviScheda"></div><div id="naviSotto">Trascina per girare la nave · rotellina per avvicinare · Invio: chiama qui · N o Esc: chiudi</div><div id="naviAttesa">Costruzione della nave...</div>`;
   document.body.appendChild(elMenu);
   const elLista = elMenu.querySelector('#naviLista'), elScheda = elMenu.querySelector('#naviScheda'), elAttesa = elMenu.querySelector('#naviAttesa');
@@ -10197,7 +10406,7 @@ const navi = (function(){
   function scheda(def, D){
     const f = def.famiglia, st = STILI[def.stile];
     const tua = N && N.def.id === def.id;
-    let h = `<h2>${def.nome}</h2><div class="sigla">SW-${String(def.id + 1).padStart(3, '0')} · ${f.nome} · ${def.k + 1} di 10</div>`;
+    let h = `<h2>${def.nome}</h2><div class="sigla">SW-${String(def.id + 1).padStart(3, '0')} · ${f.nome} · ${def.k + 1} di ${CATALOGO.filter(x => x.fam === def.fam).length}</div>`;
     h += `<div class="descr">${SINGOLARE[f.id]} ${f.descr[def.variante]}.</div>`;
     if (N && N.lontana) h += `<div class="avviso">La tua ${N.def.nome} è rimasta lontana: "Chiama qui" te la porta vicino.</div>`;
     if (!D) h += '<div style="opacity:.7">Costruzione...</div>';
@@ -10379,7 +10588,7 @@ const navi = (function(){
   {
     const info = document.getElementById('info');
     if (info && !info.innerHTML.includes('N: navi')){
-      const riga = 'N: navi spaziali (110, scegli e chiama)<br>B: sali / scendi / guida la nave<br>';
+      const riga = 'N: navi spaziali (' + CATALOGO.length + ', scegli e chiama)<br>B: sali / scendi / guida la nave<br>';
       info.innerHTML = info.innerHTML.includes('H: nascondi') ? info.innerHTML.replace(/(H: nascondi)/, riga + '$1') : info.innerHTML.replace('Esc: menu', riga + 'Esc: menu');
     }
   }
