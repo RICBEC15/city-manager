@@ -4204,7 +4204,7 @@ let mappaGalAperta = false;
     <div id="mgArea"><canvas id="cvGal"></canvas><canvas id="cvGalSopra"></canvas><div id="mgTip"></div></div>
     <div id="mgLato">
       <h2>Via Lattea</h2>
-      <div class="nota">Rotellina: avvicina e allontana · Trascina: sposta · Clic: scegli la destinazione · Doppio clic: entra nel sistema</div>
+      <div class="nota">Rotellina: avvicina e allontana · Trascina: sposta · Clic: scegli la destinazione (su un'altra galassia: apre la sua mappa) · Doppio clic: entra nel sistema</div>
       <div id="mgVista" class="nota"></div>
       <div id="mgConta"></div>
       <div id="mgDest"><div id="mgDestTesto"></div>
@@ -4251,6 +4251,44 @@ let mappaGalAperta = false;
   const wTutta = () => 118000 * Math.max(1, LW / LH);
   const sX = z => LW / 2 + (z - vista.z) * kpx;          // da coordinate della galassia a pixel
   const sY = x => LH / 2 - (x - vista.x) * kpx;
+  // ---------- Mappa propria di ogni galassia (24 dic) ----------
+  // quadro = il "foglio" che si guarda: la Via Lattea (i suoi assi) oppure un'altra galassia vista di faccia, con
+  // il centro nel suo centro. vista.x/y/z sono coordinate del quadro: x in alto, z a destra, y = quota.
+  const ASSI_VL = {gx: null, o: [0, 0, 0], su: [1, 0, 0], n: [0, 1, 0], dx: [0, 0, 1]};
+  let quadro = ASSI_VL;
+  const scal = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  function quadroDi(gx){
+    if (!gx) return ASSI_VL;
+    if (!gx.disco) return {gx, o: gx.c, su: [1, 0, 0], n: [0, 1, 0], dx: [0, 0, 1]};
+    const su = gx.e1, n = gx.n;      // di faccia: il disco è il foglio, l'asse esce dallo schermo
+    return {gx, o: gx.c, su, n, dx: [su[1] * n[2] - su[2] * n[1], su[2] * n[0] - su[0] * n[2], su[0] * n[1] - su[1] * n[0]]};
+  }
+  const locTmp = [0, 0, 0];
+  function loc(G, out){   // da coordinate della Via Lattea a coordinate del quadro
+    out = out || locTmp;
+    const Q = quadro, a = G[0] - Q.o[0], b = G[1] - Q.o[1], c = G[2] - Q.o[2];
+    out[0] = a * Q.su[0] + b * Q.su[1] + c * Q.su[2]; out[1] = a * Q.n[0] + b * Q.n[1] + c * Q.n[2]; out[2] = a * Q.dx[0] + b * Q.dx[1] + c * Q.dx[2];
+    return out;
+  }
+  function glob(x, y, z, out){   // il contrario
+    const Q = quadro; out = out || [0, 0, 0];
+    for (let i = 0; i < 3; i++) out[i] = Q.o[i] + x * Q.su[i] + y * Q.n[i] + z * Q.dx[i];
+    return out;
+  }
+  function pxG(G){ loc(G); return [sX(locTmp[2]), sY(locTmp[0])]; }
+  // la scatola (in coordinate della Via Lattea) che contiene la vista: mezze larghezze in alto, in quota, a destra
+  function scatola(hx, hy, hz){
+    const c = glob(vista.x, vista.y, vista.z), Q = quadro, r = [];
+    for (let i = 0; i < 3; i++){ const e = Math.abs(Q.su[i]) * hx + Math.abs(Q.n[i]) * hy + Math.abs(Q.dx[i]) * hz; r.push(c[i] - e, c[i] + e); }
+    return r;
+  }
+  const storto = () => quadro.gx && quadro.gx.disco ? 6 : 1;     // di sbieco servono più celle per coprire la vista
+  function cambiaQuadro(Qn){   // stesso punto al centro, nuovo foglio
+    if (Qn === quadro || (Qn.gx && Qn.gx === quadro.gx)) return;
+    const c = glob(vista.x, vista.y, vista.z);
+    quadro = Qn; loc(c);
+    vista.x = locTmp[0]; vista.y = locTmp[1]; vista.z = locTmp[2];
+  }
   function limitaVista(){
     vista.w = limita(vista.w, W_MIN, W_MAX_MAPPA);
     vista.x = limita(vista.x, -8e7, 8e7); vista.z = limita(vista.z, -8e7, 8e7);
@@ -4406,10 +4444,9 @@ let mappaGalAperta = false;
     const lv = LIVELLI[liv], L = lv.cella();
     if (!L) return null;
     const hs = lv.hs(vista.w), m = 3 / kpx;
-    const xA = vista.x - LH / 2 / kpx - m, xB = vista.x + LH / 2 / kpx + m, zA = vista.z - LW / 2 / kpx - m, zB = vista.z + LW / 2 / kpx + m;
-    const c = {liv, yA: vista.y - hs, yB: vista.y + hs, i0: Math.floor(xA / L), i1: Math.floor(xB / L), k0: Math.floor(zA / L), k1: Math.floor(zB / L)};
-    c.j0 = Math.floor(c.yA / L); c.j1 = Math.floor(c.yB / L);
-    if ((c.i1 - c.i0 + 1) * (c.j1 - c.j0 + 1) * (c.k1 - c.k0 + 1) > lv.maxCelle) return null;
+    const bx = scatola(LH / 2 / kpx + m, hs, LW / 2 / kpx + m);
+    const c = {liv, yA: vista.y - hs, yB: vista.y + hs, i0: Math.floor(bx[0] / L), i1: Math.floor(bx[1] / L), j0: Math.floor(bx[2] / L), j1: Math.floor(bx[3] / L), k0: Math.floor(bx[4] / L), k1: Math.floor(bx[5] / L)};
+    if ((c.i1 - c.i0 + 1) * (c.j1 - c.j0 + 1) * (c.k1 - c.k0 + 1) > lv.maxCelle * storto()) return null;
     let n = 0;
     for (let i = c.i0; i <= c.i1; i++) for (let j = c.j0; j <= c.j1; j++) for (let k = c.k0; k <= c.k1; k++){
       const key = i + ',' + j + ',' + k, l = lv.lette.get(key);
@@ -4430,8 +4467,8 @@ let mappaGalAperta = false;
       const lista = cellaStelle(c.liv, i, j, k);
       if (!lista){ tutte = false; continue; }
       for (const s of lista){
-        const y = s.G[1]; if (y < c.yA || y > c.yB) continue;
-        const px = sX(s.G[2]), py = sY(s.G[0]);
+        loc(s.G); const y = locTmp[1]; if (y < c.yA || y > c.yB) continue;
+        const px = sX(locTmp[2]), py = sY(locTmp[0]);
         if (px < -6 || py < -6 || px > LW + 6 || py > LH + 6) continue;
         candidati.push({s, x: px, y: py, a: alfa});
       }
@@ -4513,7 +4550,7 @@ let mappaGalAperta = false;
   function disegnaFamose(){
     const etFamose = vista.w < 9000;
     for (const s of D.famose){
-      const px = sX(s.G[2]), py = sY(s.G[0]);
+      const [px, py] = pxG(s.G);
       if (px < -20 || py < -20 || px > LW + 20 || py > LH + 20) continue;
       if (s.buco){
         const rv = s.raggio / D.LY * kpx, rp = Math.max(5, rv);
@@ -4532,7 +4569,7 @@ let mappaGalAperta = false;
       if (etFamose && !eMeta(s)) etichetta(s.nome, px, py + rp + 12, visite.ha(s.id) ? '#8fe39a' : '#ffe7b0', 6);
     }
     // il Sole
-    const S = D.sole, px = sX(S.G[2]), py = sY(S.G[0]);
+    const S = D.sole, [px, py] = pxG(S.G);
     if (px > -20 && py > -20 && px < LW + 20 && py < LH + 20){
       const vera = SOLE.raggio / D.LY * kpx, rp = Math.max(3, vera);
       if (vera < rp){ const gr = g.createRadialGradient(px, py, 0, px, py, 12); gr.addColorStop(0, 'rgba(255,230,150,.8)'); gr.addColorStop(1, 'rgba(255,200,90,0)'); g.fillStyle = gr; g.beginPath(); g.arc(px, py, 12, 0, 7); g.fill(); }
@@ -4563,7 +4600,7 @@ let mappaGalAperta = false;
       if (++n > 4000) break;
       const v = stellaVisitata(id);
       if (!v) continue;
-      const px = sX(v.G[2]), py = sY(v.G[0]);
+      const [px, py] = pxG(v.G);
       if (px < -30 || py < -30 || px > LW + 30 || py > LH + 30) continue;
       const r = Math.max(5.5, v.raggio / D.LY * kpx * 1.15 + 3);
       g.moveTo(px + r, py); g.arc(px, py, r, 0, 7);
@@ -4582,9 +4619,10 @@ let mappaGalAperta = false;
     const mezzo = Math.hypot(LW, LH) / 2 / kpx + R_SIS;
     const fai = st => {
       if (!st || !st.G || st.buco || fatte.has(st.id)) return;
-      if (Math.abs(st.G[0] - vista.x) > mezzo || Math.abs(st.G[2] - vista.z) > mezzo) return;
+      loc(st.G); const lx = locTmp[0], lz = locTmp[2];
+      if (Math.abs(lx - vista.x) > mezzo || Math.abs(lz - vista.z) > mezzo) return;
       fatte.add(st.id);
-      const px = sX(st.G[2]), py = sY(st.G[0]);
+      const px = sX(lz), py = sY(lx);
       if (st === D.sole) sistemaSolare(px, py); else sistemaGenerato(st, px, py);
     };
     fai(D.sole);
@@ -4597,14 +4635,14 @@ let mappaGalAperta = false;
     for (let liv = 0; liv < LIVELLI.length; liv++){
       const lv = LIVELLI[liv], L = lv.cella();
       if (!L) continue;
-      const hs = lv.hs(vista.w), yA = vista.y - hs, yB = vista.y + hs;
-      const i0 = Math.floor((vista.x - mezzo) / L), i1 = Math.floor((vista.x + mezzo) / L);
-      const k0 = Math.floor((vista.z - mezzo) / L), k1 = Math.floor((vista.z + mezzo) / L);
-      const j0 = Math.floor(yA / L), j1 = Math.floor(yB / L);
-      if ((i1 - i0 + 1) * (j1 - j0 + 1) * (k1 - k0 + 1) > 64) continue;
+      const hs = lv.hs(vista.w), yA = vista.y - hs, yB = vista.y + hs, bx = scatola(mezzo, hs, mezzo);
+      const i0 = Math.floor(bx[0] / L), i1 = Math.floor(bx[1] / L);
+      const k0 = Math.floor(bx[4] / L), k1 = Math.floor(bx[5] / L);
+      const j0 = Math.floor(bx[2] / L), j1 = Math.floor(bx[3] / L);
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) * (k1 - k0 + 1) > 64 * storto()) continue;
       for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++){
         const lista = cellaStelle(liv, i, j, k);
-        if (lista) for (const s of lista) if (s.G[1] >= yA && s.G[1] <= yB) fai(s);
+        if (lista) for (const s of lista){ const y = loc(s.G)[1]; if (y >= yA && y <= yB) fai(s); }
       }
     }
   }
@@ -4707,9 +4745,9 @@ let mappaGalAperta = false;
   // posizione sulla mappa (anni luce: [X, Z]) di te, di una stella, di un pianeta o di una luna
   function suMappa(o, st){
     if (o === 'tu'){
-      if (!nelSistemaSolare) return [tuG[0], tuG[2]];
+      if (!nelSistemaSolare){ loc(tuG); return [locTmp[0], locTmp[2]]; }
       vTu.copy(pos).applyQuaternion(qInv.copy(qMondo).invert()).sub(SOLE.l);    // come nella mappa M
-      return [D.SOLE_G[0] - vTu.z / D.LY, D.SOLE_G[2] + vTu.x / D.LY];
+      return dalVL(D.SOLE_G[0] - vTu.z / D.LY, D.SOLE_G[2] + vTu.x / D.LY);
     }
     if (CORPI.includes(o)){
       vTmp.set(0, 0, 0);
@@ -4719,12 +4757,14 @@ let mappaGalAperta = false;
         else vTmp.add(vTu.copy(c.l).sub(SOLE.l));
         c = c.padreC || null;
       }
-      return [D.SOLE_G[0] - vTmp.z / D.LY, D.SOLE_G[2] + vTmp.x / D.LY];
+      return dalVL(D.SOLE_G[0] - vTmp.z / D.LY, D.SOLE_G[2] + vTmp.x / D.LY);
     }
-    if (o === st) return [st.G[0], st.G[2]];
+    if (o === st){ loc(st.G); return [locTmp[0], locTmp[2]]; }
     spostamento(o, st, spTmp);
-    return [st.G[0] + spTmp[0], st.G[2] + spTmp[1]];
+    loc(st.G);      // pianeti e lune: disegnati attorno alla loro stella nel foglio della mappa
+    return [locTmp[0] + spTmp[0], locTmp[2] + spTmp[1]];
   }
+  function dalVL(X, Z){ loc([X, D.SOLE_G[1], Z]); return [locTmp[0], locTmp[2]]; }
   function disegnaTu(){
     const [x, z] = suMappa('tu');
     let px = sX(z), py = sY(x);
@@ -4763,11 +4803,11 @@ let mappaGalAperta = false;
   }
   const eDest = p => !!obiettivo && (obiettivo === p.o || (!!obiettivo.gal && stessoOggetto(obiettivo.gal, p.o)));
   function scegli(p){
-    if (p.t === 'galassia') return scegliGalassia(p.o);
+    if (p.t === 'galassia') return mostraGalassia(p.o);
     if (p.t === 'corpo') obiettivo = p.o;
     else if (p.o.sole) obiettivo = SOLE;
     else obiettivo = destinazione(p.o, p.st);
-    if (p.t === 'stella') vista.y = p.st.G[1];         // le stelle vere mostrate sono quelle alla sua quota
+    if (p.t === 'stella') vista.y = loc(p.st.G)[1];         // le stelle vere mostrate sono quelle alla sua quota
     aggiornaPannello(); richiedi();
   }
   function infoDi(o, st){   // descrizione breve
@@ -4884,14 +4924,14 @@ let mappaGalAperta = false;
     const alfa = 0.35 + 0.65 * liscio(vista.w, 300, 1500);
     const aFine = liscio(vista.w, 25, 110);
     for (const gx of GALASSIE){
-      const px = sX(gx.c[2]), py = sY(gx.c[0]), rp = gx.R * kpx;
+      loc(gx.c); const px = sX(locTmp[2]), py = sY(locTmp[0]), lyG = locTmp[1], rp = gx.R * kpx;
       if (px + rp * 1.7 < -30 || py + rp * 1.7 < -30 || px - rp * 1.7 > LW + 30 || py - rp * 1.7 > LH + 30) continue;
       // vista da vicino (dentro la Via Lattea o un'altra galassia): solo le galassie all'altezza che si sta guardando
-      if (vista.w < 200000 && Math.abs(gx.c[1] - vista.y) > gx.rb + vista.w) continue;
+      if (vista.w < 200000 && Math.abs(lyG - vista.y) > gx.rb + vista.w) continue;
       if (rp > 3){
         const im = immagineGalassia(gx), S = 2 * gx.rb / im.width * kpx;
         // da (pixel dell'immagine) a (schermo): u lungo e1, v lungo e2; x della galassia in alto, z a destra
-        const [a1, b1, c1, d1] = gx.disco ? [S * gx.e1[2], -S * gx.e1[0], S * gx.e2[2], -S * gx.e2[0]] : [S, 0, 0, S];
+        const Q = quadro, [a1, b1, c1, d1] = gx.disco ? [S * scal(gx.e1, Q.dx), -S * scal(gx.e1, Q.su), S * scal(gx.e2, Q.dx), -S * scal(gx.e2, Q.su)] : [S, 0, 0, S];
         const e0 = px - (a1 + c1) * im.width / 2, f0 = py - (b1 + d1) * im.width / 2;
         const ingr = 1 - 0.7 * liscio(S, 3, 14);   // molto ingrandita l'immagine si sfoca: resta tenue, contano le stelle vere
         g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = alfa * aFine * ingr; g.imageSmoothingEnabled = true;
@@ -4901,14 +4941,18 @@ let mappaGalAperta = false;
         gr.addColorStop(0, 'rgba(255,236,200,.95)'); gr.addColorStop(1, 'rgba(255,220,170,0)');
         g.fillStyle = gr; g.beginPath(); g.arc(px, py, r * 2.2, 0, 7); g.fill();
       }
-      if (rp < 90) punti.push({x: px, y: py, rp: Math.max(4, Math.min(rp, 40)), o: gx, st: null, t: 'galassia'});
+      if (rp < 90 && gx !== quadro.gx) punti.push({x: px, y: py, rp: Math.max(4, Math.min(rp, 40)), o: gx, st: null, t: 'galassia'});
       if (rp < 400) etichetta(gx.corto, px, py + Math.max(8, Math.min(rp, 60)) + 14, eDest({o: ingressoGiaFatto(gx)}) ? '#7fd0ff' : '#ffd9a0', 2 + Math.log10(gx.N) / 2);
     }
-    if (vista.w > 250000) etichetta('Via Lattea', sX(0), sY(0) + 56000 * kpx + 16, '#ffe7b0', 12);
+    if (vista.w > 250000){ const [vx, vy] = pxG([0, 0, 0]); etichetta('Via Lattea', vx, vy + 56000 * kpx + 16, '#ffe7b0', 12); }
     // il titolo del pannello: in che galassia si guarda
-    const gc = vista.w > 300000 ? null : galassiaDi([vista.x, vista.y, vista.z]) || GALASSIE.find(q => Math.hypot(q.c[0] - vista.x, q.c[2] - vista.z) < q.rb && vista.w < q.R * 6);
-    const tit = vista.w > 300000 ? 'Galassie vicine' : gc ? gc.corto : 'Via Lattea';
+    const cG = glob(vista.x, vista.y, vista.z);
+    const gc = vista.w > 300000 ? null : galassiaDi(cG) || GALASSIE.find(q => Math.hypot(q.c[0] - cG[0], q.c[2] - cG[2]) < q.rb && vista.w < q.R * 6);
+    const tit = quadro.gx ? quadro.gx.corto : vista.w > 300000 ? 'Galassie vicine' : gc ? gc.corto : 'Via Lattea';
     const h = el.querySelector('#mgLato h2'); if (h.textContent !== tit) h.textContent = tit;
+    const bVL = el.querySelector('#mgVL'); if (bVL) bVL.style.display = quadro.gx ? '' : 'none';
+    const bT = el.querySelector('#mgTutta'), tT = quadro.gx ? 'Tutta la galassia (' + quadro.gx.corto + ')' : 'Tutta la galassia';
+    if (bT && bT.textContent !== tT) bT.textContent = tT;
   }
   const ingressoGiaFatto = gx => gx.ingresso || null;
   function infoGalassia(gx){
@@ -4922,23 +4966,36 @@ let mappaGalAperta = false;
     if (!st) return;
     obiettivo = destinazione(st, st);
     obiettivo.nome = st.nome + ' (' + gx.corto + ')';
-    vista.y = st.G[1];
+    vista.y = loc(st.G)[1];
     aggiornaPannello(); richiedi();
   }
-  function mostraGalassia(gx){ volaA(gx.c[0], gx.c[2], gx.c[1], gx.R * 2.8 * Math.max(1, LW / LH)); }
+  // la mappa propria di una galassia: vista di faccia, si avvicina fino alle sue stelle, pianeti e lune
+  const largaGal = gx => gx.R * 2.8 * Math.max(1, LW / LH);
+  function mostraGalassia(gx){
+    volo = null;
+    cambiaQuadro(quadroDi(gx));
+    const st = ingressoGalassia(gx);
+    if (st && !(obiettivo && obiettivo.suaStella && (obiettivo.galassia === gx || galassiaDi(obiettivo.suaStella.G) === gx))) scegliGalassia(gx);
+    volaA(0, 0, st ? loc(st.G)[1] : 0, largaGal(gx));
+  }
+  function tornaVL(){ volo = null; cambiaQuadro(ASSI_VL); }
+  { const b = document.createElement('button');
+    b.className = 'secondario'; b.textContent = 'Torna alla Via Lattea'; b.id = 'mgVL'; b.style.display = 'none';
+    const tutta = el.querySelector('#mgTutta'); tutta.parentNode.insertBefore(b, tutta.nextSibling);
+    b.onclick = () => { tornaVL(); volaA(0, 0, tuG[1], wTutta()); }; }
   { // pulsanti: tutte le galassie vicine, e una per una
     const b = document.createElement('button');
     b.className = 'secondario'; b.textContent = 'Altre galassie'; b.id = 'mgAltre';
     const tutta = el.querySelector('#mgTutta'); tutta.parentNode.insertBefore(b, tutta.nextSibling);
     const M31 = GALASSIE.find(q => q.corto === 'Andromeda');
-    b.onclick = () => volaA(M31.c[0] / 2, M31.c[2] / 2, 0, 1.25 * Math.hypot(M31.c[0], M31.c[2]) * Math.max(1, LW / LH));
+    b.onclick = () => { tornaVL(); volaA(M31.c[0] / 2, M31.c[2] / 2, 0, 1.25 * Math.hypot(M31.c[0], M31.c[2]) * Math.max(1, LW / LH)); };
     const t = document.createElement('div'); t.style.marginTop = '8px'; t.innerHTML = '<b>Altre galassie</b> (clicca per andarci):';
     const box = document.createElement('div'); box.id = 'mgGalassie';
     const fam = el.querySelector('#mgFamose'); fam.parentNode.insertBefore(t, fam.nextSibling); t.parentNode.insertBefore(box, t.nextSibling);
     for (const gx of GALASSIE){
       const c = document.createElement('span');
       c.className = 'mgChip'; c.textContent = gx.corto; c.title = gx.nome;
-      c.onclick = () => { scegliGalassia(gx); mostraGalassia(gx); };
+      c.onclick = () => mostraGalassia(gx);
       box.appendChild(c);
     }
   }
@@ -4949,19 +5006,20 @@ let mappaGalAperta = false;
     const lato = 5.5 / kpx, xA = vista.x - LH / 2 / kpx, xB = vista.x + LH / 2 / kpx, zA = vista.z - LW / 2 / kpx, zB = vista.z + LW / 2 / kpx;
     const liv = Math.round(Math.log2(lato) * 4);
     for (const gx of GALASSIE){
-      if (Math.abs(gx.c[1] - vista.y) > gx.rb) continue;
-      if (gx.c[0] + gx.rb < xA || gx.c[0] - gx.rb > xB || gx.c[2] + gx.rb < zA || gx.c[2] - gx.rb > zB) continue;
-      const im = immagineGalassia(gx), N = im.width, sig = im.sig, rb = gx.rb;
+      const [cx, cy, cz] = loc(gx.c, [0, 0, 0]);
+      if (Math.abs(cy - vista.y) > gx.rb) continue;
+      if (cx + gx.rb < xA || cx - gx.rb > xB || cz + gx.rb < zA || cz - gx.rb > zB) continue;
+      const im = immagineGalassia(gx), N = im.width, sig = im.sig, rb = gx.rb, Q = quadro;
       // da (x, z) della mappa a (u, v) del disco: si inverte la proiezione
-      const [p, q, r2, t] = gx.disco ? [gx.e1[0], gx.e2[0], gx.e1[2], gx.e2[2]] : [1, 0, 0, 1], det = p * t - q * r2;
+      const [p, q, r2, t] = gx.disco ? [scal(gx.e1, Q.su), scal(gx.e2, Q.su), scal(gx.e1, Q.dx), scal(gx.e2, Q.dx)] : [1, 0, 0, 1], det = p * t - q * r2;
       if (Math.abs(det) < 1e-6) continue;
-      const i0 = Math.floor(Math.max(xA, gx.c[0] - rb) / lato), i1 = Math.floor(Math.min(xB, gx.c[0] + rb) / lato);
-      const j0 = Math.floor(Math.max(zA, gx.c[2] - rb) / lato), j1 = Math.floor(Math.min(zB, gx.c[2] + rb) / lato);
+      const i0 = Math.floor(Math.max(xA, cx - rb) / lato), i1 = Math.floor(Math.min(xB, cx + rb) / lato);
+      const j0 = Math.floor(Math.max(zA, cz - rb) / lato), j1 = Math.floor(Math.min(zB, cz + rb) / lato);
       if ((i1 - i0 + 1) * (j1 - j0 + 1) > 60000) continue;
       for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++){
         const h = hashI(i, j, liv + 1000 * gx.k);
         const x = (i + ((h >>> 8) & 255) / 256) * lato, z = (j + ((h >>> 16) & 255) / 256) * lato;
-        const dx = x - gx.c[0], dz = z - gx.c[2], u = (t * dx - q * dz) / det, v = (p * dz - r2 * dx) / det;
+        const dx = x - cx, dz = z - cz, u = (t * dx - q * dz) / det, v = (p * dz - r2 * dx) / det;
         const fu = (u + rb) / (2 * rb) * N - 0.5, fv = (v + rb) / (2 * rb) * N - 0.5;
         if (!(fu >= 0 && fv >= 0 && fu < N - 1 && fv < N - 1)) continue;
         const s0 = sig[(fv | 0) * N + (fu | 0)];
@@ -4988,8 +5046,10 @@ let mappaGalAperta = false;
     // 1) da lontano: l'immagine della galassia (con la grana finché non è troppo ingrandita, poi liscia e sempre più tenue)
     const aImg = liscio(vista.w, 300, 1500) * (0.5 + 0.5 * liscio(vista.w, 4000, 60000));
     const ingr = (LW / vista.w) / (imgGrana.width / (2 * ES)), aGrana = 1 - liscio(ingr, 1.1, 2.2);
-    disegnaImmagine(imgLiscia, aImg * (1 - aGrana));
-    disegnaImmagine(imgGrana, aImg * aGrana);
+    if (quadro === ASSI_VL){
+      disegnaImmagine(imgLiscia, aImg * (1 - aGrana));
+      disegnaImmagine(imgGrana, aImg * aGrana);
+    } else disegnaVLStorta(aImg);
     disegnaGalassie();
     // 2) puntini: la stima, poi le stelle vere (prima le luminose, da vicino anche le piccole)
     buf.fill(0);
@@ -4998,7 +5058,7 @@ let mappaGalAperta = false;
     const cP = vista.w < sogliaP ? celleLivello(0) : null;
     let aStima = cL ? liscio(vista.w, sogliaL * 0.6, sogliaL) : 1;
     if (cP) aStima *= liscio(vista.w, sogliaP * 0.6, sogliaP);   // da vicino ci sono già quasi tutte le stelle vere
-    if (aStima > 0.01) stima(aStima);
+    if (aStima > 0.01 && quadro === ASSI_VL) stima(aStima);
     stimaGalassie(aStima);   // lo stesso per le altre galassie
     let completo = true;
     completo = stelleVere(cE, 1) && completo;
@@ -5025,6 +5085,16 @@ let mappaGalAperta = false;
       else if (tempoMedio < 20 && sogliaL < 1400){ sogliaL = Math.min(1400, sogliaL * 1.05); sogliaP = Math.min(110, sogliaP * 1.03); maxStelle = Math.min(60000, maxStelle * 1.05); maxNitide = Math.min(4500, maxNitide * 1.05); }
     }
     if (!completo) richiedi();
+  }
+  // dalla mappa di un'altra galassia la Via Lattea si vede di sbieco (come le altre galassie dalla Via Lattea)
+  function disegnaVLStorta(alfa){
+    if (alfa < 0.01) return;
+    const N = imgLiscia.width, k = 2 * ES / N, Q = quadro, [e0, f0] = pxG([ES, 0, -ES]);
+    const U = [0, 0, k], V = [-k, 0, 0];
+    if (Math.max(Math.abs(e0), Math.abs(f0)) > 1e7) return;
+    g.save(); g.globalAlpha = alfa; g.imageSmoothingEnabled = true;
+    g.setTransform(kpx * scal(U, Q.dx), -kpx * scal(U, Q.su), kpx * scal(V, Q.dx), -kpx * scal(V, Q.su), e0, f0);
+    g.drawImage(imgLiscia, 0, 0); g.restore();
   }
   function disegnaDestinazione(){
     if (!obiettivo || !(CORPI.includes(obiettivo) || (obiettivo.gal && obiettivo.suaStella))) return;
@@ -5069,6 +5139,7 @@ let mappaGalAperta = false;
   function passo(){
     raf = 0;
     if (!mappaGalAperta) return;
+    if (!volo && quadro.gx && (vista.w > quadro.gx.R * 14 || Math.hypot(vista.x, vista.z) > quadro.gx.rb * 4)) cambiaQuadro(ASSI_VL);
     if (volo) animaVolo();
     disegnaGal();
     if (volo) richiedi();
@@ -5125,7 +5196,7 @@ let mappaGalAperta = false;
   }
   function mostra(o, st){
     const [x, z] = suMappa(o, st);
-    volaA(x, z, (st && st.G ? st.G[1] : vista.y), larghezzaPer(o, st) * Math.max(1, LW / LH));
+    volaA(x, z, (st && st.G ? loc(st.G)[1] : vista.y), larghezzaPer(o, st) * Math.max(1, LW / LH));
   }
   function entra(p){
     if (p.t === 'galassia') return mostraGalassia(p.o);
@@ -5143,7 +5214,12 @@ let mappaGalAperta = false;
     if (document.pointerLockElement) document.exitPointerLock();
     el.style.display = 'block';
     misura(); prepara();
-    if (primaVolta){ primaVolta = false; aggiornaTu(); vista.x = 0; vista.z = 0; vista.y = tuG[1]; vista.w = wTutta(); }
+    if (primaVolta){
+      primaVolta = false; aggiornaTu();
+      const gq = galassiaDi(tuG);      // se sei in un'altra galassia, si apre la sua mappa
+      quadro = quadroDi(gq);
+      vista.x = 0; vista.z = 0; vista.y = loc(tuG)[1]; vista.w = gq ? largaGal(gq) : wTutta();
+    }
     limitaVista(); aggiornaPannello(); richiedi();
   }
   function chiudi(versoM){
@@ -5155,8 +5231,8 @@ let mappaGalAperta = false;
   el.querySelector('#mgChiudi').onclick = () => chiudi();
   el.querySelector('#mgSistema').onclick = () => chiudi(true);
   el.querySelector('#mgSpegni').onclick = () => { obiettivo = null; aggiornaPannello(); richiedi(); };
-  el.querySelector('#mgTu').onclick = () => { aggiornaTu(); const [x, z] = suMappa('tu'); volaA(x, z, tuG[1], 30); };
-  el.querySelector('#mgTutta').onclick = () => volaA(0, 0, vista.y, wTutta());
+  el.querySelector('#mgTu').onclick = () => { aggiornaTu(); volo = null; cambiaQuadro(quadroDi(galassiaDi(tuG))); const [x, z] = suMappa('tu'); volaA(x, z, loc(tuG)[1], 30); };
+  el.querySelector('#mgTutta').onclick = () => { if (quadro.gx) volaA(0, 0, 0, largaGal(quadro.gx)); else volaA(0, 0, vista.y, wTutta()); };
   el.querySelector('#mgMostra').onclick = () => {
     if (obiettivo && (CORPI.includes(obiettivo) || (obiettivo.gal && obiettivo.suaStella))) mostra(obiettivo.gal || obiettivo, obiettivo.suaStella || D.sole);
   };
@@ -5208,7 +5284,7 @@ let mappaGalAperta = false;
   cv.addEventListener('wheel', e => {
     e.preventDefault();
     const f = Math.exp(e.deltaY * (e.deltaMode === 1 ? 0.12 : 0.004));
-    if (f < 1 && sopra && (sopra.t === 'stella')) vista.y = sopra.st.G[1];      // avvicinandosi a una stella si vedono quelle alla sua quota
+    if (f < 1 && sopra && (sopra.t === 'stella')) vista.y = loc(sopra.st.G)[1];      // avvicinandosi a una stella si vedono quelle alla sua quota
     zoomVerso(e.offsetX, e.offsetY, f);
   }, {passive: false});
   cv.addEventListener('mouseleave', () => { mouse = null; aggiornaSopra(); });
