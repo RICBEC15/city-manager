@@ -2562,13 +2562,150 @@ function generatore(seme){
 }
 const SU = new THREE.Vector3(0, 1, 0);
 
-// ---------- Personaggio (alto 1,80 m) ----------
-const pelle = new THREE.MeshLambertMaterial({color:0xe0b08a});
-const maglia = new THREE.MeshLambertMaterial({color:0x2f6fd0});
-const pantaloni = new THREE.MeshLambertMaterial({color:0x2b2b3a});
-const scarpe = new THREE.MeshLambertMaterial({color:0x222222});
-const capelli = new THREE.MeshLambertMaterial({color:0x3a2a1a});
-const metallo = new THREE.MeshLambertMaterial({color:0x9aa3ad});
+// ---------- Riflessi (24 dic): un piccolo cielo "a cubo" che si specchia su casco, tuta e navi ----------
+// Di giorno dentro l'aria è azzurro sopra e terra sotto, nello spazio è nero con le stelle.
+// Si ridisegna solo quando cambia (6 facce da 64 px: pochissimo lavoro) e gira con "su" del posto in cui sei.
+const RIFLESSI = (function(){
+  const S = 64, facce = [], rot = {value: new THREE.Matrix3()};
+  for (let i = 0; i < 6; i++){ const c = document.createElement('canvas'); c.width = c.height = S; facce.push(c); }
+  const tex = new THREE.CubeTexture(facce);
+  tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter;   // cielo morbido: le mipmap non servono
+  const stelle = [], rs = generatore(4242);
+  for (let i = 0; i < 260; i++) stelle.push([Math.floor(rs() * 6), Math.floor(rs() * S), Math.floor(rs() * S), 0.25 + rs() * 0.75]);
+  let ultimo = -1;
+  const mix = (a, b, t) => a + (b - a) * t;
+  function disegna(giorno){
+    for (let f = 0; f < 6; f++){
+      const g = facce[f].getContext('2d'), im = g.createImageData(S, S), d = im.data;
+      for (let j = 0; j < S; j++) for (let i = 0; i < S; i++){
+        const u = (i + 0.5) / S * 2 - 1, v = (j + 0.5) / S * 2 - 1;
+        // direzione del pixel (facce +X -X +Y -Y +Z -Z): basta la componente "su"
+        const y = f === 2 ? 1 : f === 3 ? -1 : -v, l = f === 2 || f === 3 ? Math.hypot(u, v, 1) : Math.hypot(u, v, 1);
+        const yy = y / l;
+        let r, gg, b;
+        if (yy >= 0){
+          const t = Math.pow(1 - yy, 2.5);   // vicino all'orizzonte più chiaro
+          r = mix(0.018, mix(0.24, 0.72, t), giorno); gg = mix(0.022, mix(0.44, 0.80, t), giorno); b = mix(0.035, mix(0.86, 0.93, t), giorno);
+        } else {
+          const t = Math.pow(1 + yy, 3);
+          r = mix(0.012, mix(0.30, 0.55, t), giorno); gg = mix(0.014, mix(0.29, 0.58, t), giorno); b = mix(0.02, mix(0.26, 0.62, t), giorno);
+        }
+        const k = (j * S + i) * 4;
+        d[k] = r * 255; d[k + 1] = gg * 255; d[k + 2] = b * 255; d[k + 3] = 255;
+      }
+      if (giorno < 0.6) for (const [ff, x, y, a] of stelle) if (ff === f){
+        const k = (y * S + x) * 4, v = 255 * a * (1 - giorno / 0.6);
+        d[k] = Math.max(d[k], v); d[k + 1] = Math.max(d[k + 1], v); d[k + 2] = Math.max(d[k + 2], v * 1.05);
+      }
+      g.putImageData(im, 0, 0);
+    }
+    tex.needsUpdate = true;
+  }
+  disegna(0); ultimo = 0;
+  // la riflessione (Fresnel): poco guardando dritto, molto di sbieco; i metalli colorano il riflesso
+  // calcolata "dalla telecamera" (coordinate piccole): con le coordinate del mondo, grandi milioni di metri,
+  // la direzione del riflesso tremerebbe a puntini
+  const CHUNK = `#ifdef USE_ENVMAP
+  vec3 rvView = reflect(normalize(-vViewPosition), normal);
+  vec3 reflectVec = rotRifl * inverseTransformDirection(rvView, viewMatrix);
+  float fresRifl = min(1.0, reflectivity * (1.0 + 3.0 * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 4.0)));
+  vec4 envColor = textureCube(envMap, vec3(flipEnvMap * reflectVec.x, reflectVec.yz));
+  envColor = envMapTexelToLinear(envColor);
+  envColor.rgb *= mix(vec3(1.0), tintaRifl, metRifl);
+  #ifdef ENVMAP_BLENDING_MULTIPLY
+    outgoingLight = mix(outgoingLight, outgoingLight * envColor.xyz, specularStrength * fresRifl);
+  #elif defined(ENVMAP_BLENDING_MIX)
+    outgoingLight = mix(outgoingLight, envColor.xyz, specularStrength * fresRifl);
+  #elif defined(ENVMAP_BLENDING_ADD)
+    outgoingLight += envColor.xyz * specularStrength * fresRifl;
+  #endif
+#endif`;
+  function patch(sh){
+    sh.uniforms.rotRifl = rot;
+    sh.uniforms.metRifl = {value: this.userData.metRifl || 0};
+    sh.uniforms.tintaRifl = {value: this.userData.tintaRifl || new THREE.Color(1, 1, 1)};
+    sh.fragmentShader = 'uniform mat3 rotRifl;\nuniform float metRifl;\nuniform vec3 tintaRifl;\n' + sh.fragmentShader.replace('#include <envmap_fragment>', CHUNK);
+  }
+  const _x = new THREE.Vector3(), _z = new THREE.Vector3();
+  return {
+    tex,
+    // forza: quanto riflette guardando dritto (0..1); tinta: colore del metallo (oro, rame...)
+    applica(mat, forza, tinta){
+      mat.envMap = tex; mat.combine = THREE.AddOperation; mat.reflectivity = forza;
+      if (tinta){ mat.userData.metRifl = 1; mat.userData.tintaRifl = new THREE.Color(tinta); }
+      mat.onBeforeCompile = patch;
+      mat.needsUpdate = true;
+      return mat;
+    },
+    aggiorna(suQui, giornoFisso){   // ogni fotogramma: verso del cielo e giorno/notte (giornoFisso: 0 = spazio, per l'anteprima delle navi)
+      if (suQui && suQui.lengthSq() > 0.5){
+        _x.set(1, 0, 0); if (Math.abs(suQui.x) > 0.9) _x.set(0, 0, 1);
+        _z.crossVectors(_x, suQui).normalize(); _x.crossVectors(suQui, _z).normalize();
+        rot.value.set(_x.x, _x.y, _x.z, suQui.x, suQui.y, suQui.z, _z.x, _z.y, _z.z);
+      }
+      let giorno = 0;
+      if (giornoFisso !== undefined) giorno = giornoFisso;
+      else try { giorno = 1 - forzaCielo(); } catch (e) {}
+      giorno = Math.round(giorno * 20) / 20;
+      if (giorno !== ultimo){ ultimo = giorno; disegna(giorno); }
+    }
+  };
+})();
+
+// ---------- Personaggio (alto 1,80 m): astronauta con la tuta spaziale ----------
+// Tuta di tessuto con pieghe e cuciture, busto rigido, anelli di metallo a polsi e collo, casco con la visiera
+// dorata che riflette il cielo, zaino del supporto vitale con i due razzi. Ginocchia e gomiti si piegano.
+// Circa 9.000 triangoli e una manciata di materiali: leggero anche per un PC poco potente.
+const ominoTrameTuta = function(){
+  const S = 256, cv = document.createElement('canvas'), cb = document.createElement('canvas');
+  cv.width = cv.height = cb.width = cb.height = S;
+  const g = cv.getContext('2d'), gb = cb.getContext('2d'), r = generatore(909);
+  g.fillStyle = '#f1f1ec'; g.fillRect(0, 0, S, S); gb.fillStyle = '#808080'; gb.fillRect(0, 0, S, S);
+  for (let k = 0; k < 2600; k++){   // trama del tessuto
+    const x = r() * S, y = r() * S, l = Math.round((r() - 0.5) * 18);
+    g.fillStyle = `rgba(${l > 0 ? 255 : 0},${l > 0 ? 255 : 0},${l > 0 ? 250 : 0},${Math.abs(l) / 255 * 3})`; g.fillRect(x, y, 2, 1);
+  }
+  for (let k = 0; k < 14; k++){   // pieghe morbide
+    const y = r() * S, h = 10 + r() * 24, a = 0.015 + r() * 0.025;
+    const gr = g.createLinearGradient(0, y, 0, y + h); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, `rgba(60,60,70,${a})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(0, y, S, h);
+    const gr2 = gb.createLinearGradient(0, y, 0, y + h); gr2.addColorStop(0, 'rgba(128,128,128,0)'); gr2.addColorStop(0.5, `rgba(60,60,60,${a * 6})`); gr2.addColorStop(1, 'rgba(128,128,128,0)');
+    gb.fillStyle = gr2; gb.fillRect(0, y, S, h);
+  }
+  for (const x of [64, 192]){   // cuciture
+    g.fillStyle = 'rgba(90,90,95,0.35)'; g.fillRect(x, 0, 2, S); gb.fillStyle = '#3a3a3a'; gb.fillRect(x, 0, 2, S);
+    g.fillStyle = 'rgba(80,80,85,0.4)'; for (let y = 0; y < S; y += 6){ g.fillRect(x - 4, y, 1, 3); g.fillRect(x + 5, y, 1, 3); }
+  }
+  for (let k = 0; k < 40; k++){ g.fillStyle = `rgba(120,110,95,${0.03 + r() * 0.05})`; g.beginPath(); g.arc(r() * S, r() * S, 2 + r() * 10, 0, 7); g.fill(); }   // un po' di polvere
+  const t = new THREE.CanvasTexture(cv), tb = new THREE.CanvasTexture(cb);
+  t.wrapS = t.wrapT = tb.wrapS = tb.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 2); tb.repeat.set(2, 2);
+  t.anisotropy = 4;
+  return [t, tb];
+}
+const ominoTrameZaino = function(){   // zaino: pannelli, viti, griglie, una targhetta
+  const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#ecece8'; g.fillRect(0, 0, S, S);
+  g.strokeStyle = 'rgba(70,70,75,0.6)'; g.lineWidth = 2;
+  for (const [x, y, w, h] of [[10, 10, 236, 70], [10, 90, 112, 156], [134, 90, 112, 156]]){ g.strokeRect(x, y, w, h); g.fillStyle = 'rgba(60,60,60,0.55)'; for (const [a, b] of [[x + 5, y + 5], [x + w - 8, y + 5], [x + 5, y + h - 8], [x + w - 8, y + h - 8]]) g.fillRect(a, b, 3, 3); }
+  g.fillStyle = 'rgba(40,40,45,0.5)'; for (let k = 0; k < 9; k++) g.fillRect(150, 110 + k * 8, 80, 3);
+  g.fillStyle = '#c33'; g.fillRect(24, 26, 40, 14); g.fillStyle = '#333'; g.font = 'bold 15px Arial'; g.fillText('O2  H2O', 80, 40);
+  g.fillStyle = 'rgba(30,30,30,0.55)'; g.font = 'bold 11px Arial'; g.fillText('SUPPORTO VITALE', 24, 64);
+  const t = new THREE.CanvasTexture(cv); t.anisotropy = 4;
+  return t;
+}
+const [trTuta, trTutaBump] = ominoTrameTuta();
+const matTuta = new THREE.MeshPhongMaterial({color: 0xffffff, map: trTuta, bumpMap: trTutaBump, bumpScale: 0.25, specular: 0x1c1c1c, shininess: 10});
+const matDuro = RIFLESSI.applica(new THREE.MeshPhongMaterial({color: 0xf2f2ef, specular: 0x666666, shininess: 70}), 0.06);
+const matZaino = RIFLESSI.applica(new THREE.MeshPhongMaterial({color: 0xffffff, map: ominoTrameZaino(), specular: 0x555555, shininess: 55}), 0.05);
+const matAnello = RIFLESSI.applica(new THREE.MeshPhongMaterial({color: 0x7f8b9c, specular: 0xbbbbbb, shininess: 90}), 0.35, 0xb8c4d4);
+const matBlu = RIFLESSI.applica(new THREE.MeshPhongMaterial({color: 0x2f5aa0, specular: 0x888888, shininess: 80}), 0.2);
+const matGuanti = new THREE.MeshPhongMaterial({color: 0xd9dbd8, specular: 0x333333, shininess: 25});
+const matSuola = new THREE.MeshLambertMaterial({color: 0x2a2a2c});
+const matScuro = new THREE.MeshPhongMaterial({color: 0x2c3036, specular: 0x555555, shininess: 60});
+const matUgello = RIFLESSI.applica(new THREE.MeshPhongMaterial({color: 0x3a3632, specular: 0xaa9070, shininess: 70, side: THREE.DoubleSide}), 0.3, 0xd8b890);
+const matRosso = new THREE.MeshLambertMaterial({color: 0xc8202a}), matVerde = new THREE.MeshLambertMaterial({color: 0x168a3a}), matBianco = new THREE.MeshLambertMaterial({color: 0xf4f4f4});
+const matLed = new THREE.MeshBasicMaterial({color: 0x46ff8a}), matLedG = new THREE.MeshBasicMaterial({color: 0xffc020});
 
 function pezzo(geo, mat, x, y, z, padre){
   const m = new THREE.Mesh(geo, mat);
@@ -2577,42 +2714,134 @@ function pezzo(geo, mat, x, y, z, padre){
   padre.add(m);
   return m;
 }
-function arto(lungh, spess, mat, x, y, padre, matFondo){
-  const perno = new THREE.Group();
-  perno.position.set(x, y, 0);
-  padre.add(perno);
-  pezzo(new THREE.BoxGeometry(spess, lungh, spess), mat, 0, -lungh/2, 0, perno);
-  if (matFondo) pezzo(new THREE.BoxGeometry(spess+0.02, 0.08, spess+0.12), matFondo, 0, -lungh+0.04, 0.05, perno);
-  return perno;
+// forma "al tornio" attorno all'asse Y: profilo [[raggio, y], ...] dal basso verso l'alto
+const ominoTornio = function(profilo, seg){ return new THREE.LatheGeometry(profilo.map(([r, y]) => new THREE.Vector2(Math.max(0.0005, r), y)), seg || 14); }
+const ominoAnello = function(R, r, seg){ const g = new THREE.TorusGeometry(R, r, 6, seg || 18); g.rotateX(Math.PI / 2); return g; }
+const ominoSoffietto = function(R, y, padre, n){   // le pieghe a fisarmonica delle giunture
+  for (let i = 0; i < (n || 2); i++) pezzo(ominoAnello(R, 0.011, 16), matTuta, 0, y - i * 0.026, 0, padre);
 }
 const omino = new THREE.Group();        // segue la superficie
 const corpo = new THREE.Group();        // si piega in avanti quando vola
 omino.add(corpo);
 scene.add(omino);
-const gambaSx = arto(0.90, 0.15, pantaloni, -0.10, 0.90, corpo, scarpe);
-const gambaDx = arto(0.90, 0.15, pantaloni,  0.10, 0.90, corpo, scarpe);
-pezzo(new THREE.BoxGeometry(0.40, 0.60, 0.22), maglia, 0, 1.20, 0, corpo);
-// la testa ha materiali suoi: in prima persona non si vede (sarebbe davanti agli occhi) ma la sua ombra resta
-const pelleTesta = pelle.clone(), capelliTesta = capelli.clone(), occhiTesta = scarpe.clone();
-const MAT_TESTA = [pelleTesta, capelliTesta, occhiTesta];
-pezzo(new THREE.CylinderGeometry(0.05, 0.05, 0.06, 8), pelleTesta, 0, 1.53, 0, corpo);
-pezzo(new THREE.BoxGeometry(0.22, 0.24, 0.24), pelleTesta, 0, 1.68, 0, corpo);
-pezzo(new THREE.BoxGeometry(0.23, 0.05, 0.25), capelliTesta, 0, 1.775, -0.005, corpo);
-pezzo(new THREE.BoxGeometry(0.04, 0.04, 0.01), occhiTesta, -0.05, 1.70, 0.121, corpo);
-pezzo(new THREE.BoxGeometry(0.04, 0.04, 0.01), occhiTesta,  0.05, 1.70, 0.121, corpo);
-const braccioSx = arto(0.62, 0.11, maglia, -0.26, 1.47, corpo);
-const braccioDx = arto(0.62, 0.11, maglia,  0.26, 1.47, corpo);
-pezzo(new THREE.BoxGeometry(0.10,0.10,0.10), pelle, 0, -0.66, 0, braccioSx);
-pezzo(new THREE.BoxGeometry(0.10,0.10,0.10), pelle, 0, -0.66, 0, braccioDx);
-// zaino a razzo
-pezzo(new THREE.BoxGeometry(0.30, 0.42, 0.14), metallo, 0, 1.22, -0.18, corpo);
-pezzo(new THREE.CylinderGeometry(0.06, 0.07, 0.12, 8), scarpe, -0.08, 0.96, -0.18, corpo);
-pezzo(new THREE.CylinderGeometry(0.06, 0.07, 0.12, 8), scarpe,  0.08, 0.96, -0.18, corpo);
-const geoFiamma = new THREE.ConeGeometry(0.06, 0.5, 8); geoFiamma.rotateX(Math.PI); geoFiamma.translate(0, -0.25, 0);
-const matFiamma = new THREE.MeshBasicMaterial({color:0xffa030, transparent:true, opacity:0.85});
-const fiamme = [-0.08, 0.08].map(x => { const f = new THREE.Mesh(geoFiamma, matFiamma); f.position.set(x, 0.9, -0.18); corpo.add(f); return f; });
+
+// gambe: coscia, ginocchio (si piega), stinco, scarpone
+const ominoGamba = function(x){
+  const anca = new THREE.Group(); anca.position.set(x, 0.93, 0); corpo.add(anca);
+  pezzo(ominoTornio([[0, -0.47], [0.055, -0.465], [0.07, -0.44], [0.077, -0.36], [0.086, -0.22], [0.096, -0.08], [0.094, -0.01], [0.07, 0.035], [0, 0.05]]), matTuta, 0, 0, 0, anca);
+  if (x < 0) pezzo(new THREE.BoxGeometry(0.006, 0.36, 0.03), matRosso, x < 0 ? -0.088 : 0.088, -0.22, 0, anca);   // la riga rossa del comandante
+  pezzo(new THREE.BoxGeometry(0.05, 0.07, 0.012), matBianco, x < 0 ? -0.085 : 0.085, -0.13, 0.03, anca).rotation.y = x < 0 ? -1.2 : 1.2;   // tasca
+  const ginocchio = new THREE.Group(); ginocchio.position.y = -0.46; anca.add(ginocchio);
+  ominoSoffietto(0.074, 0.012, ginocchio, 2);
+  pezzo(new THREE.SphereGeometry(0.05, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), matDuro, 0, -0.01, 0.055, ginocchio).rotation.x = Math.PI / 2;   // ginocchiera
+  pezzo(ominoTornio([[0, -0.405], [0.058, -0.40], [0.064, -0.36], [0.076, -0.22], [0.08, -0.09], [0.072, 0.0], [0, 0.03]]), matTuta, 0, 0, 0, ginocchio);
+  // scarpone
+  pezzo(ominoTornio([[0.07, -0.42], [0.078, -0.40], [0.078, -0.30], [0.072, -0.28]], 14), matDuro, 0, 0, 0, ginocchio);
+  pezzo(ominoAnello(0.074, 0.008), matBlu, 0, -0.29, 0, ginocchio);
+  const piede = pezzo(new THREE.SphereGeometry(0.07, 14, 8), matDuro, 0, -0.42, 0.05, ginocchio); piede.scale.set(1.05, 0.72, 1.9);
+  pezzo(new THREE.BoxGeometry(0.135, 0.03, 0.29), matSuola, 0, -0.455, 0.05, ginocchio);
+  for (let k = 0; k < 4; k++) pezzo(new THREE.BoxGeometry(0.137, 0.012, 0.018), matScuro, 0, -0.47, -0.06 + k * 0.07, ginocchio);   // tacchetti della suola
+  return [anca, ginocchio];
+}
+const [gambaSx, ginocchioSx] = ominoGamba(-0.1);
+const [gambaDx, ginocchioDx] = ominoGamba(0.1);
+
+// busto: mutande della tuta, anello in vita, busto rigido, spalle
+const busto = pezzo(ominoTornio([[0, 0.84], [0.12, 0.845], [0.16, 0.88], [0.175, 0.95], [0.17, 1.03], [0.16, 1.07]], 20), matTuta, 0, 0, 0, corpo); busto.scale.set(1.08, 1, 0.76);
+const torace = pezzo(ominoTornio([[0.16, 1.07], [0.175, 1.17], [0.198, 1.29], [0.205, 1.39], [0.192, 1.46], [0.15, 1.515], [0.09, 1.54], [0, 1.545]], 20), matDuro, 0, 0, 0, corpo); torace.scale.set(1.1, 1, 0.74);
+const vita = pezzo(ominoAnello(0.166, 0.014, 22), matAnello, 0, 1.07, 0, corpo); vita.scale.set(1.08, 1, 0.76);
+for (const s of [-1, 1]){
+  const sp = pezzo(new THREE.SphereGeometry(0.085, 12, 8), matDuro, s * 0.215, 1.445, 0, corpo); sp.scale.set(1, 0.85, 0.95);
+}
+// pannello dei comandi sul petto
+pezzo(new THREE.BoxGeometry(0.23, 0.12, 0.07), matDuro, 0, 1.27, 0.155, corpo);
+pezzo(new THREE.BoxGeometry(0.08, 0.05, 0.01), matScuro, -0.055, 1.285, 0.192, corpo);
+pezzo(new THREE.BoxGeometry(0.03, 0.012, 0.006), matLed, -0.055, 1.29, 0.198, corpo);
+for (const [x, m] of [[0.03, matRosso], [0.06, matLedG], [0.09, matBlu]]) pezzo(new THREE.CylinderGeometry(0.011, 0.011, 0.02, 8), m, x - 0.02, 1.26, 0.19, corpo).rotation.x = Math.PI / 2;
+pezzo(new THREE.CylinderGeometry(0.02, 0.02, 0.025, 10), matAnello, 0.05, 1.3, 0.19, corpo).rotation.x = Math.PI / 2;
+// tubi dal petto allo zaino
+for (const s of [-1, 1]){
+  const tubo = pezzo(new THREE.TorusGeometry(0.16, 0.013, 6, 14, Math.PI * 0.7), s < 0 ? matBlu : matDuro, s * 0.1, 1.2, 0.0, corpo);
+  tubo.rotation.set(0, Math.PI / 2, s < 0 ? 0.3 : -0.3);
+}
+
+// testa: casco con visiera dorata, collare di metallo, lampade (in prima persona la testa non si vede ma l'ombra resta)
+const matCasco = RIFLESSI.applica(new THREE.MeshPhongMaterial({color: 0xf4f4f2, specular: 0x888888, shininess: 90}), 0.1);
+const matVisiera = RIFLESSI.applica(new THREE.MeshPhongMaterial({color: 0x2a1d06, specular: 0xffd88a, shininess: 140}), 0.75, 0xffc864);
+const matLampada = new THREE.MeshBasicMaterial({color: 0xfff6dc});
+const matCollare = matAnello.clone(); RIFLESSI.applica(matCollare, 0.35, 0xb8c4d4);
+const MAT_TESTA = [matCasco, matVisiera, matLampada, matCollare];
+pezzo(ominoAnello(0.115, 0.024, 22), matCollare, 0, 1.535, 0.0, corpo);
+pezzo(new THREE.SphereGeometry(0.166, 22, 16), matCasco, 0, 1.665, -0.005, corpo);
+const visiera = pezzo(new THREE.SphereGeometry(0.173, 22, 12, Math.PI / 2 - 1.15, 2.3, 0.62, 1.12), matVisiera, 0, 1.665, 0.0, corpo);
+for (const s of [-1, 1]){
+  const l = pezzo(new THREE.BoxGeometry(0.035, 0.05, 0.07), matCasco, s * 0.168, 1.70, 0.04, corpo);
+  pezzo(new THREE.CylinderGeometry(0.014, 0.014, 0.012, 10), matLampada, 0, 0, 0.038, l).rotation.x = Math.PI / 2;
+}
+
+// braccia: spalla, gomito (si piega), polso con l'anello blu, guanto
+const ominoBraccio = function(x){
+  const s = Math.sign(x);
+  const spalla = new THREE.Group(); spalla.position.set(x, 1.45, 0); corpo.add(spalla);
+  pezzo(ominoTornio([[0, -0.31], [0.05, -0.305], [0.056, -0.27], [0.062, -0.16], [0.07, -0.05], [0.066, 0.01], [0, 0.03]]), matTuta, 0, 0, 0, spalla);
+  if (s < 0){   // bandiera italiana sulla spalla sinistra
+    const b = new THREE.Group(); b.position.set(-0.066, -0.1, 0); b.rotation.y = -Math.PI / 2; spalla.add(b);
+    pezzo(new THREE.BoxGeometry(0.022, 0.05, 0.004), matVerde, -0.022, 0, 0, b);
+    pezzo(new THREE.BoxGeometry(0.022, 0.05, 0.004), matBianco, 0, 0, 0, b);
+    pezzo(new THREE.BoxGeometry(0.022, 0.05, 0.004), matRosso, 0.022, 0, 0, b);
+  }
+  const gomito = new THREE.Group(); gomito.position.y = -0.30; spalla.add(gomito);
+  ominoSoffietto(0.057, 0.01, gomito, 2);
+  pezzo(ominoTornio([[0, -0.27], [0.045, -0.265], [0.048, -0.2], [0.056, -0.08], [0.058, 0.0], [0, 0.02]]), matTuta, 0, 0, 0, gomito);
+  pezzo(ominoAnello(0.05, 0.012), matBlu, 0, -0.265, 0, gomito);
+  pezzo(ominoTornio([[0.043, -0.31], [0.05, -0.29], [0.052, -0.27]], 12), matGuanti, 0, 0, 0, gomito);   // polsino del guanto
+  const mano = pezzo(new THREE.SphereGeometry(0.048, 10, 8), matGuanti, 0, -0.345, 0.008, gomito); mano.scale.set(0.75, 1.2, 0.95);
+  const pollice = pezzo(new THREE.CylinderGeometry(0.013, 0.015, 0.05, 6), matGuanti, -s * 0.03, -0.335, 0.03, gomito); pollice.rotation.set(0.5, 0, -s * 0.5);
+  pezzo(new THREE.BoxGeometry(0.03, 0.02, 0.006), matScuro, 0, -0.2, -0.055, gomito);   // specchietto da polso
+  return [spalla, gomito];
+}
+const [braccioSx, gomitoSx] = ominoBraccio(-0.25);
+const [braccioDx, gomitoDx] = ominoBraccio(0.25);
+
+// zaino del supporto vitale + razzi
+const zaino = pezzo(new THREE.BoxGeometry(0.40, 0.54, 0.19), matZaino, 0, 1.2, -0.235, corpo);
+// il davanti della scatola ha la trama, gli altri lati la sola vernice
+zaino.material = [matDuro, matDuro, matDuro, matDuro, matDuro, matZaino];
+pezzo(new THREE.CylinderGeometry(0.095, 0.095, 0.40, 16, 1, false, 0, Math.PI), matDuro, 0, 1.47, -0.235, corpo).rotation.set(0, 0, Math.PI / 2);   // sopra arrotondato
+for (const s of [-1, 1]){
+  pezzo(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 10), matDuro, s * 0.2, 1.2, -0.235, corpo);   // spigoli arrotondati
+  pezzo(new THREE.BoxGeometry(0.06, 0.06, 0.05), matScuro, s * 0.205, 0.96, -0.31, corpo);           // blocchetti dei propulsori
+  pezzo(new THREE.BoxGeometry(0.06, 0.06, 0.05), matScuro, s * 0.205, 1.46, -0.31, corpo);
+}
+pezzo(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 12), matAnello, 0.12, 1.42, -0.335, corpo).rotation.x = Math.PI / 2;
+pezzo(new THREE.BoxGeometry(0.012, 0.012, 0.01), matLed, -0.14, 1.42, -0.332, corpo);
+pezzo(new THREE.CylinderGeometry(0.006, 0.004, 0.35, 5), matAnello, -0.17, 1.62, -0.25, corpo);   // antenna
+// i due razzi sotto lo zaino
+const ugelli = [-0.09, 0.09];
+for (const x of ugelli){
+  pezzo(ominoTornio([[0.06, -0.06], [0.05, -0.03], [0.035, 0.0], [0.03, 0.02], [0.04, 0.04]], 14), matUgello, x, 0.92, -0.25, corpo);
+  pezzo(new THREE.CylinderGeometry(0.045, 0.045, 0.04, 12), matScuro, x, 0.975, -0.25, corpo);
+}
+const geoFiamma = new THREE.ConeGeometry(0.05, 0.5, 10, 1, true); geoFiamma.rotateX(Math.PI); geoFiamma.translate(0, -0.25, 0);
+const matFiamma = new THREE.MeshBasicMaterial({color:0xffa030, transparent:true, opacity:0.85, blending: THREE.AdditiveBlending, depthWrite: false});
+const geoNucleo = new THREE.ConeGeometry(0.022, 0.28, 8, 1, true); geoNucleo.rotateX(Math.PI); geoNucleo.translate(0, -0.14, 0);
+const matNucleo = new THREE.MeshBasicMaterial({color:0xfff0c0, transparent:true, opacity:0.9, blending: THREE.AdditiveBlending, depthWrite: false});
+const fiamme = ugelli.map(x => { const f = new THREE.Mesh(geoFiamma, matFiamma); f.position.set(x, 0.86, -0.25); f.add(new THREE.Mesh(geoNucleo, matNucleo)); corpo.add(f); return f; });
 omino.traverse(o => o.layers.enable(1));
 luceAmbiente.layers.enable(1); sole.layers.enable(1);
+// ginocchia e gomiti seguono da soli le gambe e le braccia (camminare, volare, stare seduti ai comandi)
+const ominoPiega = function(){
+  for (const [g, k] of [[gambaSx, ginocchioSx], [gambaDx, ginocchioDx]]){
+    const t = g.rotation.x;
+    k.rotation.x = 0.06 + (t < 0 ? -t * 0.98 : t * 0.75);
+  }
+  for (const [b, k] of [[braccioSx, gomitoSx], [braccioDx, gomitoDx]]){
+    let a = b.rotation.x % (Math.PI * 2); if (a > Math.PI) a -= Math.PI * 2; if (a < -Math.PI) a += Math.PI * 2;
+    k.rotation.x = -(0.15 + (a < 0 && a > -1.8 ? Math.min(0.9, -a * 0.6) : 0) + (a > 0 ? a * 0.4 : 0));
+  }
+}
+// ogni fotogramma, prima di disegnare: giunture e riflessi
+{ const _primaR = renderizza; renderizza = function(){ ominoPiega(); RIFLESSI.aggiorna(su); return _primaR.apply(this, arguments); }; }
 
 // ---------- Stato del gioco ----------
 // pos: dove si trova il personaggio (il centro della Terra è 0,0,0)
@@ -5451,44 +5680,82 @@ const navi = (function(){
   function trame(){
     if (T.fatte) return T;
     T.fatte = true;
-    // scafo: pannelli di lamiera di misure diverse, giunture, rivetti, sportelli, prese d'aria, sporco
+    // scafo: pannelli di lamiera di misure diverse, giunture, rivetti, sportelli, prese d'aria, scritte di servizio,
+    // strisce di pericolo, colature di sporco, graffi; più la mappa della lucentezza (vernice nuova lucida, sporco opaco).
+    // Disegnata a 1024 px (coordinate da 0 a 512, raddoppiate) perché da vicino resti nitida.
     {
-      const S = 512, cv = tela(S), g = cv.getContext('2d'), cb = tela(S), gb = cb.getContext('2d'), r = rng(77);
+      const S = 512, PX = 1024, cv = tela(PX), g = cv.getContext('2d'), cb = tela(PX), gb = cb.getContext('2d'), cs = tela(PX), gs = cs.getContext('2d'), r = rng(77);
+      for (const c of [g, gb, gs]) c.setTransform(PX / S, 0, 0, PX / S, 0, 0);
       g.fillStyle = '#c8c8c8'; g.fillRect(0, 0, S, S);
       gb.fillStyle = '#808080'; gb.fillRect(0, 0, S, S);
+      gs.fillStyle = '#969696'; gs.fillRect(0, 0, S, S);
       const pannelli = [];
       (function dividi(x, y, w, h, d){
-        if (d > 5 || (w < 72 && h < 72) || (d > 2 && r() < 0.16)){ pannelli.push([x, y, w, h]); return; }
+        if (d > 5 || (w < 64 && h < 64) || (d > 2 && r() < 0.16)){ pannelli.push([x, y, w, h]); return; }
         if (w > h ? r() < 0.8 : r() < 0.2){ const t = Math.max(16, Math.round((0.3 + r() * 0.4) * w / 8) * 8); dividi(x, y, t, h, d + 1); dividi(x + t, y, w - t, h, d + 1); }
         else { const t = Math.max(16, Math.round((0.3 + r() * 0.4) * h / 8) * 8); dividi(x, y, w, t, d + 1); dividi(x, y + t, w, h - t, d + 1); }
       })(0, 0, S, S, 0);
+      const scritteServizio = ['NO STEP', 'ACCESSO', 'PRESA ARIA', 'ATTENZIONE', 'CARBURANTE', 'NON CALPESTARE', 'O2', 'H2', 'VALVOLA 3', 'ALTA TENSIONE', 'GANCIO', 'SFIATO'];
       for (const [x, y, w, h] of pannelli){
-        const l = 192 + Math.round((r() - 0.5) * 30);
-        g.fillStyle = `rgb(${l},${l},${l})`; g.fillRect(x, y, w, h);
+        const l = 192 + Math.round((r() - 0.5) * 18);
+        g.fillStyle = `rgb(${l},${l},${l + 2})`; g.fillRect(x, y, w, h);
         const gr = g.createLinearGradient(x, y, x, y + h);
-        gr.addColorStop(0, 'rgba(255,255,255,0.06)'); gr.addColorStop(1, 'rgba(0,0,0,0.08)');
+        gr.addColorStop(0, 'rgba(255,255,255,0.07)'); gr.addColorStop(1, 'rgba(0,0,0,0.10)');
         g.fillStyle = gr; g.fillRect(x, y, w, h);
-        g.fillStyle = 'rgba(35,35,35,0.8)'; g.fillRect(x, y, w, 2); g.fillRect(x, y, 2, h);
-        g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(x + 2, y + 2, w - 2, 1); g.fillRect(x + 2, y + 2, 1, h - 2);
-        gb.fillStyle = '#282828'; gb.fillRect(x, y, w, 2); gb.fillRect(x, y, 2, h);
-        if (r() < 0.45){
-          g.fillStyle = 'rgba(55,55,55,0.65)'; gb.fillStyle = '#5a5a5a';
-          for (let k = 7; k < w - 5; k += 11){ g.fillRect(x + k, y + 5, 2, 2); gb.fillRect(x + k, y + 5, 2, 2); g.fillRect(x + k, y + h - 6, 2, 2); gb.fillRect(x + k, y + h - 6, 2, 2); }
+        const sp = 150 + Math.round((r() - 0.5) * 30); gs.fillStyle = `rgb(${sp},${sp},${sp})`; gs.fillRect(x, y, w, h);   // ogni pannello lucido a modo suo
+        g.fillStyle = 'rgba(30,30,32,0.6)'; g.fillRect(x, y, w, 1.2); g.fillRect(x, y, 1.2, h);
+        g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(x + 1.2, y + 1.2, w - 1.2, 0.6); g.fillRect(x + 1.2, y + 1.2, 0.6, h - 1.2);
+        gb.fillStyle = '#202020'; gb.fillRect(x, y, w, 1.5); gb.fillRect(x, y, 1.5, h);
+        gb.fillStyle = '#a0a0a0'; gb.fillRect(x + 1.5, y + 1.5, w - 1.5, 1); gb.fillRect(x + 1.5, y + 1.5, 1, h - 1.5);
+        gs.fillStyle = '#202020'; gs.fillRect(x, y, w, 1.5); gs.fillRect(x, y, 1.5, h);
+        if (r() < 0.3){   // file di rivetti lungo i bordi
+          const passo = 6 + Math.floor(r() * 6);
+          for (let k = 5; k < w - 4; k += passo) for (const yy of [y + 4, y + h - 5]){ g.fillStyle = 'rgba(60,60,60,0.4)'; g.fillRect(x + k, yy, 1.2, 1.2); gb.fillStyle = '#c0c0c0'; gb.fillRect(x + k, yy, 1.5, 1.5); }
+          for (let k = 5; k < h - 4; k += passo) for (const xx of [x + 4, x + w - 5]){ g.fillStyle = 'rgba(60,60,60,0.4)'; g.fillRect(xx, y + k, 1.2, 1.2); gb.fillStyle = '#c0c0c0'; gb.fillRect(xx, y + k, 1.5, 1.5); }
         }
-        if (w > 44 && h > 40 && r() < 0.3){
-          const sw = 10 + r() * 22, sh = 8 + r() * 16, sx = x + 6 + r() * (w - sw - 12), sy = y + 6 + r() * (h - sh - 12);
-          g.strokeStyle = 'rgba(45,45,45,0.75)'; g.lineWidth = 1; g.strokeRect(sx + 0.5, sy + 0.5, sw, sh);
-          gb.strokeStyle = '#383838'; gb.lineWidth = 1; gb.strokeRect(sx + 0.5, sy + 0.5, sw, sh);
-          if (r() < 0.5) for (let k = 3; k < sh - 1; k += 3){ g.fillStyle = 'rgba(25,25,25,0.6)'; g.fillRect(sx + 2, sy + k, sw - 3, 1); gb.fillStyle = '#4a4a4a'; gb.fillRect(sx + 2, sy + k, sw - 3, 1); }
+        if (w > 40 && h > 34 && r() < 0.22){   // sportelli con le cerniere, a volte con le feritoie
+          const sw = 8 + r() * 20, sh = 7 + r() * 14, sx = x + 5 + r() * (w - sw - 10), sy = y + 5 + r() * (h - sh - 10);
+          g.strokeStyle = 'rgba(40,40,40,0.55)'; g.lineWidth = 0.7; g.strokeRect(sx, sy, sw, sh);
+          gb.strokeStyle = '#303030'; gb.lineWidth = 1; gb.strokeRect(sx, sy, sw, sh);
+          g.fillStyle = 'rgba(50,50,50,0.6)'; g.fillRect(sx + sw - 2.5, sy + sh / 2 - 1, 1.5, 2);
+          if (r() < 0.5) for (let k = 2.5; k < sh - 1; k += 2.5){ g.fillStyle = 'rgba(20,20,20,0.45)'; g.fillRect(sx + 1.5, sy + k, sw - 3, 1); gb.fillStyle = '#404040'; gb.fillRect(sx + 1.5, sy + k, sw - 3, 1); }
+        }
+        if (w > 60 && h > 18 && r() < 0.16){   // scritte di servizio
+          const t = unoDi(r, scritteServizio), fs = Math.min(7, h * 0.32);
+          g.font = `bold ${fs}px Arial`; g.fillStyle = 'rgba(35,35,38,0.55)';
+          const tx = x + 6 + r() * Math.max(1, w - 12 - g.measureText(t).width), ty = y + 6 + fs + r() * Math.max(1, h - fs - 12);
+          g.fillText(t, tx, ty);
+          if (r() < 0.5){ g.beginPath(); g.moveTo(tx - 7, ty); g.lineTo(tx - 3.5, ty - fs); g.lineTo(tx, ty); g.closePath(); g.strokeStyle = 'rgba(35,35,38,0.75)'; g.lineWidth = 0.7; g.stroke(); }
+        }
+        if (w > 70 && h > 30 && r() < 0.04){   // strisce di pericolo
+          const bh = 5 + r() * 4, by = y + h - bh - 3;
+          g.save(); g.beginPath(); g.rect(x + 3, by, w - 6, bh); g.clip();
+          for (let k = -bh; k < w; k += 6){ g.fillStyle = 'rgba(25,25,25,0.45)'; g.beginPath(); g.moveTo(x + k, by + bh); g.lineTo(x + k + 3, by + bh); g.lineTo(x + k + 3 + bh, by); g.lineTo(x + k + bh, by); g.fill(); }
+          g.restore();
+        }
+        if (r() < 0.18){   // colature di sporco sotto i bordi e le prese d'aria
+          for (let k = 0; k < 3 + r() * 6; k++){
+            const cx = x + r() * w, lun = 6 + r() * h * 0.9, gr2 = g.createLinearGradient(0, y + 2, 0, y + 2 + lun);
+            gr2.addColorStop(0, 'rgba(25,20,15,0.12)'); gr2.addColorStop(1, 'rgba(25,20,15,0)');
+            g.fillStyle = gr2; g.fillRect(cx, y + 2, 0.8 + r() * 1.6, lun);
+            gs.fillStyle = 'rgba(30,30,30,0.2)'; gs.fillRect(cx, y + 2, 1.5, lun * 0.6);
+          }
         }
       }
-      for (let k = 0; k < 220; k++){   // macchie di sporco e di lamiera più chiara
-        const x = r() * S, y = r() * S, rr = 4 + r() * 40;
-        g.fillStyle = r() < 0.6 ? `rgba(20,18,15,${0.02 + r() * 0.04})` : `rgba(255,255,255,${0.02 + r() * 0.03})`;
+      for (let k = 0; k < 200; k++){   // macchie di sporco e di lamiera più chiara (lo sporco è opaco)
+        const x = r() * S, y = r() * S, rr = 3 + r() * 36, sporco = r() < 0.6;
+        g.fillStyle = sporco ? `rgba(20,18,15,${0.02 + r() * 0.05})` : `rgba(255,255,255,${0.02 + r() * 0.03})`;
         g.beginPath(); g.ellipse(x, y, rr, rr * (0.3 + r()), r() * 3, 0, 7); g.fill();
+        if (sporco){ gs.fillStyle = `rgba(20,20,20,${0.03 + r() * 0.05})`; gs.beginPath(); gs.ellipse(x, y, rr, rr * 0.6, 0, 0, 7); gs.fill(); }
       }
-      for (let k = 0; k < 70; k++){ g.fillStyle = `rgba(0,0,0,${0.02 + r() * 0.04})`; g.fillRect(r() * S, r() * S, 1 + r() * 2, 10 + r() * 60); }
-      T.scafo = trama(cv); T.scafoBump = trama(cb);
+      for (let k = 0; k < 120; k++){   // graffi sottili
+        const x = r() * S, y = r() * S, a = r() * 6.3, lun = 2 + r() * 12;
+        g.strokeStyle = `rgba(255,255,255,${0.05 + r() * 0.08})`; g.lineWidth = 0.4;
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * lun, y + Math.sin(a) * lun); g.stroke();
+        gs.strokeStyle = 'rgba(255,255,255,0.25)'; gs.lineWidth = 0.5; gs.beginPath(); gs.moveTo(x, y); gs.lineTo(x + Math.cos(a) * lun, y + Math.sin(a) * lun); gs.stroke();
+      }
+      for (let k = 0; k < 90; k++){ g.fillStyle = `rgba(0,0,0,${0.02 + r() * 0.04})`; g.fillRect(r() * S, r() * S, 0.8 + r() * 2, 10 + r() * 60); }
+      T.scafo = trama(cv); T.scafoBump = trama(cb); T.scafoLuce = trama(cs);
     }
     // file di finestre (di giorno scure, di notte accese: emissiveMap)
     {
@@ -5769,20 +6036,21 @@ const navi = (function(){
   };
   function colRgb(hex){ const c = new THREE.Color(hex); return [c.r, c.g, c.b]; }
   function materialiNave(st){
-    const t = trame(), ph = (o) => new THREE.MeshPhongMaterial(Object.assign({map: t.scafo, bumpMap: t.scafoBump, bumpScale: 0.45, specular: 0x2c2c2c, shininess: 26}, o));
+    const t = trame(), ph = (o) => new THREE.MeshPhongMaterial(Object.assign({map: t.scafo, bumpMap: t.scafoBump, bumpScale: 0.5, specularMap: t.scafoLuce, specular: 0x3a3a3a, shininess: 30, vertexColors: true}, o));
+    const rf = (m, k, tinta) => RIFLESSI.applica(m, k, tinta);   // riflessi del cielo (vedi RIFLESSI)
     return {
-      scafo: ph({color: st.scafo}),
-      scafo2: ph({color: st.scafo2}),
-      accento: ph({color: st.accento, shininess: 40}),
-      scuro: ph({color: 0x3b3e43, specular: 0x4a4a4a, shininess: 45}),
-      metallo: ph({color: 0x9aa1a9, specular: 0x777777, shininess: 70, bumpScale: 0.15}),
-      container: ph({color: 0xffffff, vertexColors: true}),
-      vetro: new THREE.MeshPhongMaterial({color: 0x10202e, specular: 0xffffff, shininess: 140, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false}),
-      finestre: new THREE.MeshPhongMaterial({map: t.finestre, emissive: 0xffffff, emissiveMap: t.finestreLuce, specular: 0x333333, shininess: 60}),
+      scafo: rf(ph({color: st.scafo}), 0.07),
+      scafo2: rf(ph({color: st.scafo2}), 0.07),
+      accento: rf(ph({color: st.accento, shininess: 45}), 0.08),
+      scuro: rf(ph({color: 0x3b3e43, specular: 0x5a5a5a, shininess: 50}), 0.06),
+      metallo: rf(ph({color: 0x9aa1a9, specular: 0x999999, shininess: 80, bumpScale: 0.15}), 0.3, 0xc8d0da),
+      container: rf(ph({color: 0xffffff, vertexColors: true}), 0.04),
+      vetro: rf(new THREE.MeshPhongMaterial({vertexColors: true, color: 0x10202e, specular: 0xffffff, shininess: 140, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false}), 0.5),
+      finestre: rf(new THREE.MeshPhongMaterial({vertexColors: true, map: t.finestre, emissive: 0xffffff, emissiveMap: t.finestreLuce, specular: 0x444444, shininess: 80}), 0.12),
       luci: new THREE.MeshBasicMaterial({color: st.luci}),
-      solare: new THREE.MeshPhongMaterial({map: t.solare, specular: 0x8899cc, shininess: 90}),
-      oro: new THREE.MeshPhongMaterial({map: t.oro, color: 0xffffff, specular: 0xffe7a0, shininess: 70}),
-      ugello: new THREE.MeshPhongMaterial({color: 0x2a2724, specular: 0x887766, shininess: 60, side: THREE.DoubleSide}),
+      solare: rf(new THREE.MeshPhongMaterial({vertexColors: true, map: t.solare, specular: 0x8899cc, shininess: 90}), 0.25),
+      oro: rf(new THREE.MeshPhongMaterial({vertexColors: true, map: t.oro, color: 0xffffff, specular: 0xffe7a0, shininess: 70}), 0.35, 0xffc860),
+      ugello: rf(new THREE.MeshPhongMaterial({vertexColors: true, color: 0x2a2724, specular: 0x887766, shininess: 60, side: THREE.DoubleSide}), 0.25, 0xd8b890),
       caldo: new THREE.MeshBasicMaterial({color: new THREE.Color(st.motore).lerp(new THREE.Color(0xffffff), 0.35)}),
       porta: new THREE.MeshBasicMaterial({color: 0x3aa0ff, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending})
     };
@@ -5987,7 +6255,7 @@ const navi = (function(){
       acqua: new THREE.MeshBasicMaterial({color: 0x2a9fd8, transparent: true, opacity: 0.78}),
       pianta: b({color: 0x4a9a3e}), terra: b({color: 0x4f3826}), cassa: b({map: t.cassa, color: 0xffffff}),
       giallo: b({color: 0xe8b820}), rosso: b({color: 0xc8302a}), reattore: new THREE.MeshBasicMaterial({color: 0x8fe8ff}), oroInt: b({color: 0xd8b85a}),
-      metalloInt: b({color: 0x8e959e}), tuta: b({color: 0xeeeeee})
+      metalloInt: b({color: 0x8e959e}), tuta: b({color: 0xeeeeee}), pelle: b({color: 0xd9a77f}), capelli: b({color: 0x2e2218})
     };
     return MI;
   }
@@ -6016,10 +6284,38 @@ const navi = (function(){
     };
     const tavolo = (x, z, w, d, mat) => { P.box(mat || 'arredo', x, y + 0.74, z, w, 0.05, d); P.box('arredoScuro', x, y + 0.37, z, 0.12, 0.72, 0.12); P.box('arredoScuro', x, y + 0.02, z, w * 0.5, 0.04, d * 0.5); ost(x - w / 2, x + w / 2, z - d / 2, z + d / 2, 0.8); };
     const armadietti = (x0, x1, z, lato) => { const w = x1 - x0; if (!libero(Math.min(x0, x1), Math.max(x0, x1), z - 0.35, z + 0.35)) return; P.box('metalloInt', (x0 + x1) / 2, y + 1.0, z, Math.abs(w), 2.0, 0.6); for (let x = Math.min(x0, x1) + 0.3; x < Math.max(x0, x1); x += 0.6) P.box('arredoScuro', x, y + 1.0, z + lato * 0.31, 0.02, 1.9, 0.02); ost(x0, x1, z - 0.3, z + 0.3, 2); };
-    const omino_ = (x, z, rot, seduto, colore) => {   // un membro dell'equipaggio (fermo)
-      const pz = new Pezzi(), c = colore || 'tessuto';
-      if (seduto){ pz.box(c, 0, 0.9, -0.05, 0.4, 0.6, 0.22); pz.box('arredoScuro', 0.1, 0.5, 0.2, 0.15, 0.15, 0.5); pz.box('arredoScuro', -0.1, 0.5, 0.2, 0.15, 0.15, 0.5); pz.box('arredoScuro', 0.1, 0.25, 0.45, 0.14, 0.5, 0.14); pz.box('arredoScuro', -0.1, 0.25, 0.45, 0.14, 0.5, 0.14); pz.box('legno', 0, 1.36, -0.05, 0.22, 0.24, 0.24); }
-      else { pz.box(c, 0, 1.2, 0, 0.4, 0.6, 0.22); pz.box('arredoScuro', 0.1, 0.45, 0, 0.15, 0.9, 0.15); pz.box('arredoScuro', -0.1, 0.45, 0, 0.15, 0.9, 0.15); pz.box(c, 0.26, 1.2, 0, 0.11, 0.6, 0.11); pz.box(c, -0.26, 1.2, 0, 0.11, 0.6, 0.11); pz.box('legno', 0, 1.68, 0, 0.22, 0.24, 0.24); }
+    const omino_ = (x, z, rot, seduto, colore) => {   // un membro dell'equipaggio (fermo): forme arrotondate, divisa, viso e capelli
+      const pz = new Pezzi(), c = colore || 'tessuto', dy = seduto ? -0.32 : 0, dz = seduto ? -0.05 : 0, V = (a, b, cc) => new THREE.Vector3(a, b, cc);
+      const capelli = (Math.round(x * 7 + z * 3) & 3) === 0 ? 'legno' : 'capelli';
+      // busto, spalle, cintura
+      pz.tornio(c, [[0.14, 0], [0.16, 0.08], [0.185, 0.3], [0.2, 0.43], [0.175, 0.51], [0.09, 0.555], [0.0001, 0.565]], 12, matrice(0, 0.97 + dy, dz, -Math.PI / 2, 0, 0, 1.1, 0.62, 1));
+      pz.sfera('arredoScuro', 0, 0.95 + dy, dz, 0.16, 1.05, 0.45, 0.72, 8);
+      pz.sfera(c, 0.2, 1.42 + dy, dz, 0.07, 1, 1, 1, 6); pz.sfera(c, -0.2, 1.42 + dy, dz, 0.07, 1, 1, 1, 6);
+      pz.box('arredoScuro', 0, 0.97 + dy, dz, 0.33, 0.06, 0.2);
+      pz.box('giallo', 0.1, 1.36 + dy, dz + 0.115, 0.05, 0.03, 0.01);   // mostrina sul petto
+      // collo, testa, capelli, naso
+      pz.cil('pelle', 0, 1.56 + dy, dz, 0.045, 0.05, 0.07, 6, -Math.PI / 2);
+      pz.sfera('pelle', 0, 1.68 + dy, dz + 0.01, 0.1, 0.9, 1.15, 1, 10);
+      pz.sfera(capelli, 0, 1.725 + dy, dz - 0.015, 0.103, 0.95, 0.9, 1.02, 10);
+      pz.box('pelle', 0, 1.67 + dy, dz + 0.11, 0.025, 0.04, 0.03);
+      // braccia (in piedi lungo i fianchi, seduti con le mani avanti sui comandi)
+      for (const s of [-1, 1]){
+        const sp = V(s * 0.22, 1.41 + dy, dz), go = seduto ? V(s * 0.25, 1.12 + dy, dz + 0.08) : V(s * 0.26, 1.13, dz + 0.02), ma = seduto ? V(s * 0.19, 1.08 + dy + 0.02, dz + 0.36) : V(s * 0.26, 0.88, dz + 0.06);
+        pz.cilVerso(c, sp, go, 0.05, 6); pz.cilVerso(c, go, ma, 0.042, 6);
+        pz.sfera('pelle', ma.x, ma.y - (seduto ? 0 : 0.03), ma.z + (seduto ? 0.03 : 0), 0.042, 0.8, 1.1, 1, 6);
+      }
+      // gambe e scarpe
+      for (const s of [-1, 1]){
+        if (seduto){
+          pz.cilVerso('arredoScuro', V(s * 0.1, 0.58, -0.02), V(s * 0.1, 0.52, 0.42), 0.08, 6);
+          pz.cilVerso('arredoScuro', V(s * 0.1, 0.52, 0.42), V(s * 0.1, 0.08, 0.46), 0.065, 6);
+          pz.box('arredoScuro', s * 0.1, 0.04, 0.52, 0.1, 0.08, 0.24);
+        } else {
+          pz.cilVerso('arredoScuro', V(s * 0.1, 0.94, 0), V(s * 0.1, 0.5, 0.01), 0.08, 6);
+          pz.cilVerso('arredoScuro', V(s * 0.1, 0.5, 0.01), V(s * 0.1, 0.08, 0), 0.062, 6);
+          pz.box('arredoScuro', s * 0.1, 0.04, 0.05, 0.1, 0.08, 0.25);
+        }
+      }
       unisci(P, pz, matrice(x, y, z, 0, rot, 0));
       if (!seduto) ost(x - 0.25, x + 0.25, z - 0.2, z + 0.2, 1.8);
     };
@@ -7330,6 +7626,75 @@ const navi = (function(){
     }
     return gr;
   }
+  // ---------- ombre di contatto (occlusione ambientale), calcolate una volta sola quando la nave si costruisce ----------
+  // Dove la lamiera ha vicino altri pezzi (sotto le ali, tra i motori, alla base delle torri, nelle fessure) arriva
+  // meno luce. La nave si divide in una griglia di cubetti, si segnano quelli toccati dallo scafo e da ogni vertice
+  // partono 12 raggi: più raggi sbattono vicino, più quel punto è scuro. Il risultato va nei colori dei vertici,
+  // quindi mentre giochi non costa niente.
+  const DIR_AO = (function(){
+    const d = [[0, 0, 1]];
+    for (let i = 0; i < 5; i++){ const a = i / 5 * Math.PI * 2, e = 0.7; d.push([Math.cos(a) * Math.sin(e), Math.sin(a) * Math.sin(e), Math.cos(e)]); }
+    for (let i = 0; i < 6; i++){ const a = (i + 0.5) / 6 * Math.PI * 2, e = 1.2; d.push([Math.cos(a) * Math.sin(e), Math.sin(a) * Math.sin(e), Math.cos(e)]); }
+    return d;
+  })();
+  function ombreContatto(meshes){
+    const box = new THREE.Box3();
+    for (const m of meshes) box.union(m.geometry.boundingBox);
+    const size = box.getSize(new THREE.Vector3());
+    let cella = Math.max(size.x, size.y, size.z) / 150;
+    cella = Math.max(cella, Math.cbrt((size.x + 4 * cella) * (size.y + 4 * cella) * (size.z + 4 * cella) / 2.5e6), 0.02);
+    const nx = Math.ceil(size.x / cella) + 6, ny = Math.ceil(size.y / cella) + 6, nz = Math.ceil(size.z / cella) + 6;
+    const ox = box.min.x - 3 * cella, oy = box.min.y - 3 * cella, oz = box.min.z - 3 * cella, ic = 1 / cella;
+    const G = new Uint8Array(nx * ny * nz), r = rng(4321);
+    const segna = (x, y, z) => {
+      const i = Math.floor((x - ox) * ic), j = Math.floor((y - oy) * ic), k = Math.floor((z - oz) * ic);
+      if (i >= 0 && i < nx && j >= 0 && j < ny && k >= 0 && k < nz) G[(k * ny + j) * nx + i] = 1;
+    };
+    // 1) i cubetti toccati dallo scafo (punti sparsi su ogni triangolo, tanti quanto è grande)
+    for (const m of meshes){
+      const P = m.geometry.attributes.position.array;
+      for (let t = 0; t < P.length; t += 9){
+        const ax = P[t], ay = P[t + 1], az = P[t + 2], ux = P[t + 3] - ax, uy = P[t + 4] - ay, uz = P[t + 5] - az, vx = P[t + 6] - ax, vy = P[t + 7] - ay, vz = P[t + 8] - az;
+        const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+        const n = Math.min(160, Math.ceil(Math.sqrt(cx * cx + cy * cy + cz * cz) * 0.5 * ic * ic * 1.6));
+        segna(ax, ay, az); segna(ax + ux, ay + uy, az + uz); segna(ax + vx, ay + vy, az + vz);
+        for (let s = 0; s < n; s++){
+          let a = r(), b = r(); if (a + b > 1){ a = 1 - a; b = 1 - b; }
+          segna(ax + ux * a + vx * b, ay + uy * a + vy * b, az + uz * a + vz * b);
+        }
+      }
+    }
+    // 2) per ogni vertice, i raggi verso fuori
+    const PASSI = 11, PARTENZA = 1.8;
+    let sommaW = 0; for (const d of DIR_AO) sommaW += d[2];
+    for (const m of meshes){
+      const g = m.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, nV = P.length / 3;
+      let C = g.attributes.color ? g.attributes.color.array : null;
+      if (!C){ C = new Float32Array(P.length).fill(1); g.setAttribute('color', new THREE.BufferAttribute(C, 3)); }
+      for (let v = 0; v < nV; v++){
+        const q = v * 3, px = P[q], py = P[q + 1], pz = P[q + 2];
+        let nx_ = N[q], ny_ = N[q + 1], nz_ = N[q + 2];
+        // due direzioni perpendicolari alla normale
+        let tx, ty, tz;
+        if (Math.abs(ny_) < 0.9){ tx = nz_; ty = 0; tz = -nx_; } else { tx = 0; ty = -nz_; tz = ny_; }
+        let l = Math.hypot(tx, ty, tz) || 1; tx /= l; ty /= l; tz /= l;
+        const bx = ny_ * tz - nz_ * ty, by = nz_ * tx - nx_ * tz, bz = nx_ * ty - ny_ * tx;
+        const sx = px + nx_ * PARTENZA * cella, sy = py + ny_ * PARTENZA * cella, sz = pz + nz_ * PARTENZA * cella;
+        let occ = 0;
+        for (const d of DIR_AO){
+          const dx = (tx * d[0] + bx * d[1] + nx_ * d[2]) * cella, dy = (ty * d[0] + by * d[1] + ny_ * d[2]) * cella, dz = (tz * d[0] + bz * d[1] + nz_ * d[2]) * cella;
+          for (let s = 0; s < PASSI; s++){
+            const i = Math.floor((sx + dx * s - ox) * ic), j = Math.floor((sy + dy * s - oy) * ic), k = Math.floor((sz + dz * s - oz) * ic);
+            if (i < 0 || i >= nx || j < 0 || j >= ny || k < 0 || k >= nz) break;
+            if (G[(k * ny + j) * nx + i]){ occ += d[2] * (1 - s / (PASSI + 2)); break; }
+          }
+        }
+        const ao = 1 - occ / sommaW, f = 0.3 + 0.7 * ao * ao;
+        C[q] *= f; C[q + 1] *= f; C[q + 2] *= f;
+      }
+      g.attributes.color.needsUpdate = true;
+    }
+  }
   function costruisciNave(def){
     if (costruite.has(def.id)){ const D = costruite.get(def.id); costruite.delete(def.id); costruite.set(def.id, D); return D; }
     const t0 = performance.now();
@@ -7363,6 +7728,7 @@ const navi = (function(){
     }
     // anello che gira
     if (out.anello){ D.anello = out.anello.P.mesh(mats, SCALA_UV(tile)); D.anelloZ = out.anello.z; D.anelloVel = out.anello.velocita; }
+    { const t1 = performance.now(); ombreContatto([D.esterno, D.carrello, D.anello].filter(Boolean)); D.msOmbre = performance.now() - t1; }   // ombre di contatto nei colori dei vertici
     // misure: scatola, raggio, piedi
     const box = D.esterno.geometry.boundingBox.clone();
     if (D.carrello) box.union(D.carrello.geometry.boundingBox);
@@ -8268,6 +8634,7 @@ const navi = (function(){
   addEventListener('mouseup', () => { trascinaA = null; });
   renderer.domElement.addEventListener('wheel', e => { if (menuAperto){ zoomA = Math.max(0.25, Math.min(3, zoomA * Math.exp(e.deltaY * 0.001))); e.preventDefault(); } }, {passive: false});
   function disegnaAnteprima(){
+    RIFLESSI.aggiorna(SU, 0);
     const W = innerWidth, H = innerHeight;
     if (anteprima){
       const D = anteprima.userData.D;
