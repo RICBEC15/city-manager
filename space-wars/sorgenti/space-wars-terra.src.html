@@ -6,6 +6,8 @@
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:Segoe UI,Arial,sans-serif;user-select:none}
   #info{position:fixed;left:12px;top:12px;color:#fff;background:rgba(0,0,0,.45);padding:10px 14px;border-radius:8px;font-size:14px;line-height:1.5;pointer-events:none}
+  #infoMini{position:fixed;left:12px;top:12px;color:#fff;background:rgba(0,0,0,.35);padding:4px 10px;border-radius:6px;font-size:13px;pointer-events:none;display:none;opacity:.8}
+  #autoAvanti{position:fixed;left:50%;top:12px;transform:translateX(-50%);color:#bff0ff;background:rgba(0,40,70,.6);padding:5px 14px;border-radius:8px;font-size:14px;font-weight:bold;pointer-events:none;display:none}
   #menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:flex-start;padding-left:8vw;color:#fff;background:#000 url(data:image/jpeg;base64,SFONDO) center/cover no-repeat;z-index:10}
   .pannello{background:rgba(0,0,0,.5);backdrop-filter:blur(3px);border:1px solid rgba(255,200,140,.25);padding:28px 36px;border-radius:14px;min-width:340px;text-align:center}
   .pannello h1{margin:0 0 22px;font-size:30px}
@@ -63,8 +65,12 @@
   M: mappa del sistema solare<br>
   G: mappa della Via Lattea<br>
   O: mostra / nascondi le orbite<br>
+  R: avanti da solo (attiva / disattiva, S ferma)<br>
+  H: nascondi questa tabella<br>
   Esc: menu
 </div>
+<div id="infoMini">H: mostra i comandi</div>
+<div id="autoAvanti">▶ Avanti da solo (R per fermare)</div>
 <div id="menu">
   <div class="pannello" id="pPrincipale">
     <h1>Space wars</h1>
@@ -2025,7 +2031,7 @@ function camminaCorpo(dt){
   destra.crossVectors(avanti, su);
   const Rs = c.raggio;
   let alt = pos.distanceTo(c.w) - Rs;
-  const av = (tasti.KeyW ? 1 : 0) - (tasti.KeyS ? 1 : 0), la = (tasti.KeyD ? 1 : 0) - (tasti.KeyA ? 1 : 0);
+  const av = (tasti.KeyW || autoAvanti ? 1 : 0) - (tasti.KeyS ? 1 : 0), la = (tasti.KeyD ? 1 : 0) - (tasti.KeyA ? 1 : 0);
   const inMoto = av !== 0 || la !== 0, corsa = tasti.ShiftLeft || tasti.ShiftRight;
   if (inMoto){
     tmp.copy(avanti).multiplyScalar(av).addScaledVector(destra, la).normalize();
@@ -2541,7 +2547,7 @@ function voloLibero(dt){
   orient.normalize();
   assiVolo();
 
-  const av = (tasti.KeyW?1:0) - (tasti.KeyS?1:0);
+  const av = (tasti.KeyW || autoAvanti ?1:0) - (tasti.KeyS?1:0);
   const la = (tasti.KeyD?1:0) - (tasti.KeyA?1:0);
   const sv = (tasti.Space?1:0) - (tasti.KeyC || tasti.ControlLeft ? 1 : 0);
   const corsa = tasti.ShiftLeft || tasti.ShiftRight;
@@ -2715,8 +2721,19 @@ function applicaImpostazioni(){
   scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
   nuvole.visible = imp.nuvole;
   if (typeof orbite !== 'undefined') orbite.visible = imp.orbite;
-  document.getElementById('info').style.display = imp.comandi ? 'block' : 'none';
+  mostraComandi();
   scrivi(PREF+'impostazioni', imp);
+}
+// tabella dei comandi (tasto H): quando è nascosta resta solo un piccolo promemoria
+function mostraComandi(){
+  document.getElementById('info').style.display = imp.comandi ? 'block' : 'none';
+  document.getElementById('infoMini').style.display = imp.comandi ? 'none' : 'block';
+}
+// avanti da solo (tasto R): come tenere premuto W finché non lo togli (R di nuovo, oppure S)
+let autoAvanti = false;
+function impostaAutoAvanti(v){
+  autoAvanti = v;
+  document.getElementById('autoAvanti').style.display = v ? 'block' : 'none';
 }
 iSens.value = imp.sens; iInverti.checked = imp.inverti; iOmbre.checked = imp.ombre; iComandi.checked = imp.comandi;
 iMouse.checked = imp.mouse; iNuvole.checked = imp.nuvole;
@@ -2748,6 +2765,9 @@ addEventListener('keydown', e => {
   if (e.code === 'Escape' && !inPausa && !document.pointerLockElement){ apriMenu(); return; }
   if (inPausa) return;
   if (e.code === 'KeyM' && !e.repeat){ apriMappa(); return; }
+  if (e.code === 'KeyH' && !e.repeat){ imp.comandi = !imp.comandi; iComandi.checked = imp.comandi; mostraComandi(); scrivi(PREF+'impostazioni', imp); }
+  if (e.code === 'KeyR' && !e.repeat){ impostaAutoAvanti(!autoAvanti); avviso(autoAvanti ? 'Avanti da solo: acceso (R o S per fermarti)' : 'Avanti da solo: spento'); }
+  if (e.code === 'KeyS' && autoAvanti){ impostaAutoAvanti(false); avviso('Avanti da solo: spento'); }
   if (e.code === 'KeyO' && !e.repeat){ imp.orbite = !imp.orbite; iOrbite.checked = imp.orbite; applicaImpostazioni(); avviso(imp.orbite ? 'Orbite visibili' : 'Orbite nascoste'); }
   if (e.code === 'KeyF' && !e.repeat && volo && !puoiSpegnere()){ avviso('Lo zaino si spegne solo vicino a un pianeta o a una luna solida', 3500); return; }
   if (e.code === 'KeyF' && !e.repeat){
@@ -2852,7 +2872,7 @@ function aggiorna(dt){
   const inMare = eMare(lat, lon);
   const nuota = inMare && !volo && alt < 0.3;
 
-  const av = (tasti.KeyW?1:0) - (tasti.KeyS?1:0);
+  const av = (tasti.KeyW || autoAvanti ?1:0) - (tasti.KeyS?1:0);
   const la = (tasti.KeyD?1:0) - (tasti.KeyA?1:0);
   const inMoto = av !== 0 || la !== 0;
   const corsa = tasti.ShiftLeft || tasti.ShiftRight;
