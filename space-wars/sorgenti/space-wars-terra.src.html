@@ -11081,6 +11081,950 @@ const schedaCorpo = (function(){
   return {mostra: (o, s) => mostra(capisci(o, s)), nascondi, daObiettivo, datiDi, capisci, attuale: () => attuale};
 })();
 // ==== SCHEDA 3D FINE ====
+// ==== PORTALI INIZIO ====
+// =====================================================================
+// ---------- Portali (wormhole) costruiti dal giocatore (25 dic) ----------
+// Si costruiscono in 6 fasi (anello, energia, materia esotica, varco, seconda bocca, sincronizzazione) e poi
+// si attraversano in tutte e due le direzioni. Livello 1: tra sistemi della stessa galassia. Livello 2: tra galassie
+// (costa molto di più e serve una tecnologia da studiare). Risorse nuove (prima il gioco non ne aveva): metallo e
+// materia esotica, nella "stiva", raccolte tenendo premuto X. Tasto P: pannello dei portali.
+// Tutti i numeri (costi, tempi, energia, stabilità) sono qui sotto, in CONFIG_PORTALI.
+// =====================================================================
+const CONFIG_PORTALI = {
+  versione: 1,
+  maxPortali: 20,
+  distanzaPannello: 150e3,        // entro questa distanza (m) da una bocca il pannello mostra quel portale
+  distanzaDisegno: 2500,          // la bocca si disegna in 3D entro questo numero di raggi dell'anello
+  minDistanzaSuolo: 20e3,         // non si costruisce più vicino di così a un pianeta, una luna o una stella (m)
+  distanzaCostruzione: 3,         // l'anello nasce davanti a te, a questo numero di raggi
+  attesaDopoSalto: 3,             // secondi in cui il portale non ti riprende (oltre a farti uscire fuori dall'area)
+  uscita: 2.5,                    // dopo il salto riappari a questo numero di raggi davanti alla bocca d'arrivo
+  durataSalto: 2.0, momentoCambio: 1.25,   // transizione: stelle allungate, lampo, cambio di mappa a 1,25 s
+  sogliaInstabile: 25,            // sotto questa stabilità (%) il salto può sbagliare destinazione
+  raccolta: {                     // tenendo premuto X
+    metalloTerra: 6, metalloCorpo: 15,           // t/s: in piedi sulla Terra, su un altro pianeta / luna solida
+    esoticaRaggi: 60,                            // entro quanti raggi dalla stella si raccoglie la materia esotica
+    esotica: {BH: 8, D: 2.5, O: 1.5, SB: 1.5, SR: 1.2, GR: 1, B: 0.8, altro: 0.4}   // kg/s secondo il tipo di stella
+  },
+  tecnologiaGalassie: {metallo: 2000, esotica: 150, tempo: 90, nome: 'Ponte tra le galassie',
+    descr: 'serve per costruire portali di livello 2. Prima devi avere almeno un portale di livello 1 attivo.'},
+  livelli: {
+    1: {nome: 'Livello 1', dove: 'tra sistemi solari della stessa galassia', raggio: 450,
+        energiaMax: 1200, ricarica: 6, costoSalto: 150, caloStabilita: 7, esoticaPerPunto: 0.5,
+        viaggio: {base: 60, perDecade: 25},        // seconda bocca: 60 s + 25 s per ogni "zero" di anni luce
+        fasi: [
+          {nome: 'Anello', descr: 'struttura di metallo, ancora spenta', metallo: 300, esotica: 0, energia: 0, tempo: 40},
+          {nome: 'Energia', descr: 'collettori attorno alla stella collegati all\'anello', metallo: 150, esotica: 0, energia: 0, tempo: 30},
+          {nome: 'Materia esotica', descr: 'serbatoi della materia rara che tiene aperto il varco', metallo: 0, esotica: 40, energia: 0, tempo: 25},
+          {nome: 'Varco', descr: 'si crea un micro-wormhole e lo si allarga fino all\'anello', metallo: 0, esotica: 10, energia: 250, tempo: 40},
+          {nome: 'Seconda bocca', descr: 'una nave cargo porta la seconda bocca a destinazione (primo viaggio lento)', metallo: 250, esotica: 20, energia: 0, tempo: 0},
+          {nome: 'Sincronizzazione', descr: 'si allineano le due bocche: il portale diventa attivo', metallo: 0, esotica: 0, energia: 300, tempo: 30}
+        ]},
+    2: {nome: 'Livello 2', dove: 'tra galassie diverse', raggio: 900,
+        energiaMax: 6000, ricarica: 15, costoSalto: 1200, caloStabilita: 9, esoticaPerPunto: 2,
+        viaggio: {base: 180, perDecade: 40},
+        fasi: [
+          {nome: 'Anello', descr: 'grande anello di metallo, ancora spento', metallo: 1500, esotica: 0, energia: 0, tempo: 120},
+          {nome: 'Energia', descr: 'campo di collettori attorno alla stella collegati all\'anello', metallo: 600, esotica: 0, energia: 0, tempo: 60},
+          {nome: 'Materia esotica', descr: 'serbatoi della materia rara che tiene aperto il varco', metallo: 0, esotica: 250, energia: 0, tempo: 60},
+          {nome: 'Varco', descr: 'si crea un micro-wormhole e lo si allarga fino all\'anello', metallo: 0, esotica: 80, energia: 2000, tempo: 90},
+          {nome: 'Seconda bocca', descr: 'una nave cargo porta la seconda bocca nell\'altra galassia (primo viaggio lentissimo)', metallo: 1200, esotica: 150, energia: 0, tempo: 0},
+          {nome: 'Sincronizzazione', descr: 'si allineano le due bocche: il portale diventa attivo', metallo: 0, esotica: 0, energia: 3000, tempo: 60}
+        ]}
+  }
+};
+const portali = (function(){
+  const C = CONFIG_PORTALI;
+  const V3 = (x, y, z) => new THREE.Vector3(x || 0, y || 0, z || 0);
+  const _w = V3(), _w2 = V3(), _o = V3(), _l = V3(), _n = V3(), _f = V3(), _s = V3(), _r = V3(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion();
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const num = (x, c) => numIt(x, c || 0);
+
+  // ---------- dati: stiva, tecnologia, portali ----------
+  let stiva = {metallo: 0, esotica: 0};
+  let tec = {galassie: false, ricerca: null};   // ricerca: {t, T} mentre si studia
+  let lista = [];
+  let prossimoId = 1;
+  function nuovoStato(){ stiva = {metallo: 0, esotica: 0}; tec = {galassie: false, ricerca: null}; lista = []; prossimoId = 1; togliTutteLeGrafiche(); }
+
+  // la stella di una bocca (anche dei sistemi che arriveranno: basta che la stella abbia un id che stellaDaId conosce)
+  function stellaDi(b){
+    if (b._st) return b._st;
+    let st = b.st === 'sole' ? STELLA_SOLE : stellaDaId(b.st);
+    if (!st && b.G){   // non la trova per id: la cerca vicino al punto salvato
+      try { const vic = stelleAttorno(b.G, 0.01); st = vic.find(s => s.id === b.st) || vic.sort((p, q) => distG(p.G, b.G) - distG(q.G, b.G))[0] || null; } catch(e){ st = null; }
+    }
+    if (st && !st.sole) try { registra(st); } catch(e){}
+    return b._st = st || null;
+  }
+  function stellaQui(){ return sistema || STELLA_SOLE; }
+  function nomeGalassia(st){
+    if (!st || st.sole || st.id === 'sole') return 'Via Lattea';
+    const g = galassiaDi(st.G); return g ? (g.corto || g.nome) : 'Via Lattea';
+  }
+  function stellaDaObiettivo(o){
+    if (!o) return null;
+    if (o.corpo) o = o.corpo;
+    if (o === SOLE || CORPI.includes(o)) return STELLA_SOLE;
+    if (o.suaStella) return o.suaStella.id === 'sole' ? STELLA_SOLE : (stellaDaId(o.suaStella.id) || o.suaStella);
+    if (o.eStella) return o.eStella;
+    if (o instanceof Stella) return o;
+    return null;
+  }
+  // una bocca è "qui" se la sua stella è quella del sistema in cui sei (o una vicinissima)
+  function boccaQui(b){
+    const st = stellaDi(b); if (!st) return false;
+    const q = stellaQui();
+    return st.id === q.id || distG(st.G, q.G) < 0.3;
+  }
+  // dove sta adesso nel mondo una bocca (centro) e come è girata
+  function boccaW(b, out){ return mondoDaG(stellaDi(b).G, out).add(_o.fromArray(b.off).applyQuaternion(qF)); }
+  function boccaQ(b, out){ return out.copy(qF).multiply(_q.fromArray(b.q)); }
+  function boccheDi(p){ const v = [p.A]; if (p.B && p.fase >= 5) v.push(p.B); return v; }
+
+  // ---------- costruzione ----------
+  function livello(p){ return C.livelli[p.liv]; }
+  function faseInCorso(p){ return p.lavoro ? p.lavoro.n : 0; }
+  function costi(p, n){
+    const f = livello(p).fasi[n - 1];
+    return {metallo: f.metallo, esotica: f.esotica, energia: f.energia};
+  }
+  function mancano(p, n){
+    const c = costi(p, n), m = [];
+    if (stiva.metallo < c.metallo) m.push(`${num(c.metallo - stiva.metallo)} t di metallo`);
+    if (stiva.esotica < c.esotica) m.push(`${num(c.esotica - stiva.esotica)} kg di materia esotica`);
+    if (p.energia < c.energia) m.push(`${num(c.energia - p.energia)} di energia nel portale`);
+    return m;
+  }
+  function puoiCostruireQui(liv){
+    if (lista.length >= C.maxPortali) return 'Hai già ' + C.maxPortali + ' portali';
+    if (liv === 2 && !tec.galassie) return 'Prima studia la tecnologia "' + C.tecnologiaGalassie.nome + '"';
+    if (!volo) return 'Accendi lo zaino a razzo (F) e vola nello spazio';
+    if (suCorpo || posatoSu) return 'Allontanati dal suolo';
+    const [, d] = piuVicino(pos);
+    if (d < C.minDistanzaSuolo) return 'Troppo vicino a ' + (piuVicino(pos)[0] || {}).nome + ': allontanati almeno ' + distanzaTesto(C.minDistanzaSuolo);
+    const st = stellaQui(), dS = pos.distanceTo(posMondo(st, _w));
+    const zona = st.sole ? D_SOLARE_ESCI : zonaSistema(st);
+    if (dS > zona) return 'Sei troppo lontano dalla stella: i collettori di energia devono stare attorno a una stella (avvicinati a ' + st.nome + ')';
+    for (const p of lista) for (const b of boccheDi(p)) if (boccaQui(b) && boccaW(b, _w2).distanceTo(pos) < (livello(p).raggio + C.livelli[liv].raggio) * 8) return 'C\'è già ' + p.nome + ' qui vicino';
+    return null;
+  }
+  // l'anello nasce davanti a te, girato verso di te
+  function bocca(st, W, n){
+    const ws = posMondo(st, _w2);
+    const off = _o.copy(W).sub(ws).applyQuaternion(qFinv).toArray();
+    // assi: z = davanti alla bocca (verso n)
+    _f.copy(n).normalize();
+    _s.set(0, 1, 0).applyQuaternion(qF); _s.addScaledVector(_f, -_s.dot(_f));
+    if (_s.lengthSq() < 1e-6){ _s.set(1, 0, 0).applyQuaternion(qF); _s.addScaledVector(_f, -_s.dot(_f)); }
+    _s.normalize(); _r.crossVectors(_s, _f);
+    const qW = new THREE.Quaternion().setFromRotationMatrix(mBase.makeBasis(_r, _s, _f));
+    const qG = _qi.copy(qFinv).multiply(qW).normalize().toArray();
+    return {st: st.id, G: st.G.slice(), nomeSt: st.nome, gal: nomeGalassia(st), off, q: qG};
+  }
+  function costruisci(liv){
+    const no = puoiCostruireQui(liv);
+    if (no){ avviso(no, 4500); return; }
+    const L = C.livelli[liv], st = stellaQui();
+    if (stiva.metallo < L.fasi[0].metallo){ avviso(`Per l'anello servono ${num(L.fasi[0].metallo)} t di metallo (ne hai ${num(stiva.metallo)}): tieni premuto X stando su un pianeta o una luna`, 5500); return; }
+    _n.copy(fO).normalize();
+    const W = V3().copy(pos).addScaledVector(_n, L.raggio * C.distanzaCostruzione);
+    const p = {id: prossimoId++, nome: 'Portale ' + (prossimoId - 1), liv, fase: 0, lavoro: null,
+               A: bocca(st, W, _n.clone().negate()), B: null, dest: null, energia: 0, stabilita: 100, spento: false, salti: 0};
+    lista.push(p);
+    avviaFase(p, 1);
+  }
+  function avviaFase(p, n){
+    if (p.lavoro || p.fase !== n - 1 || n > 6) return false;
+    const m = mancano(p, n);
+    if (m.length){ avviso('Per la fase ' + n + ' (' + livello(p).fasi[n - 1].nome + ') mancano: ' + m.join(', '), 5000); return false; }
+    let T = livello(p).fasi[n - 1].tempo;
+    if (n === 5){
+      const st = stellaDaObiettivo(obiettivo);
+      const no = destinazioneNo(p, st);
+      if (no){ avviso(no, 5500); return false; }
+      const al = distG(st.G, stellaDi(p.A).G);
+      T = Math.round(livello(p).viaggio.base + livello(p).viaggio.perDecade * Math.log10(1 + al));
+      const pS = puntoSicuro(st, hashStr(p.nome + '/' + st.id));
+      p.B = {st: st.id, G: st.G.slice(), nomeSt: st.nome, gal: nomeGalassia(st), off: pS.off, q: pS.q};
+      p.dest = {st: st.id, nome: st.nome, al};
+    }
+    const c = costi(p, n);
+    stiva.metallo -= c.metallo; stiva.esotica -= c.esotica; p.energia -= c.energia;
+    p.lavoro = {n, t: 0, T: Math.max(1, T)};
+    avviso(`${p.nome}: inizia la fase ${n} di 6 (${livello(p).fasi[n - 1].nome}) · ${tempoTesto(p.lavoro.T)}`, 4500);
+    return true;
+  }
+  function destinazioneNo(p, st){
+    if (!st) return 'Scegli prima la destinazione: apri la mappa M o G, clicca una stella (o un suo pianeta), poi torna qui';
+    const a = stellaDi(p.A);
+    if (st.id === a.id || distG(st.G, a.G) < 0.3) return 'La destinazione è il sistema in cui c\'è già il portale: scegline un altro';
+    const gA = nomeGalassia(a), gB = nomeGalassia(st);
+    if (p.liv === 1 && gA !== gB) return `Un portale di livello 1 va solo tra sistemi della stessa galassia (qui: ${gA}, destinazione: ${gB}). Per le altre galassie serve il livello 2`;
+    if (p.liv === 2 && gA === gB) return `Un portale di livello 2 va in un'altra galassia (la destinazione è ancora nella ${gB})`;
+    if (st.buco || st.tipo === 'BH') return 'Non si può portare la bocca vicino a un buco nero: scegli una stella';
+    return null;
+  }
+  // un posto sicuro vicino a una stella: sopra il piano dei pianeti (circa 60° di latitudine), fuori dalla stella
+  function puntoSicuro(st, seme){
+    const a = (seme % 6283) / 1000, lat = 60 * GRADI;
+    const dist = Math.max(1.5 * UA, 6 * (st.raggio || RAGGIO_SOLE));
+    const d = [Math.cos(lat) * Math.cos(a), Math.sin(lat), Math.cos(lat) * Math.sin(a)];
+    const off = d.map(x => x * dist);
+    // la bocca guarda la stella: si esce andando verso di lei
+    const f = V3().fromArray(d).negate(), s = V3(0, 1, 0).addScaledVector(f, -f.y).normalize(), r = V3().crossVectors(s, f);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(r, s, f)).toArray();
+    return {off, q};
+  }
+  function stabilizza(p){
+    if (p.fase < 6){ avviso('Il portale non è ancora finito'); return; }
+    const manca = 100 - p.stabilita;
+    if (manca < 0.5){ avviso('Stabilità già al 100%'); return; }
+    const k = livello(p).esoticaPerPunto, kg = Math.min(stiva.esotica, manca * k);
+    if (kg < k * 0.5){ avviso(`Ti serve materia esotica: ${num(manca * k, 1)} kg per riportarlo al 100%`, 4500); return; }
+    stiva.esotica -= kg; p.stabilita = Math.min(100, p.stabilita + kg / k);
+    const eraSpento = p.spento; p.spento = false;
+    avviso(`${p.nome}: stabilità ${num(p.stabilita)}%` + (eraSpento ? ' · riparato e di nuovo acceso' : ''), 4000);
+  }
+  function smonta(p){
+    if (!p._conferma || performance.now() - p._conferma > 4000){ p._conferma = performance.now(); avviso('Premi di nuovo "Smonta" per confermare: torna metà del metallo', 4000); return; }
+    let m = 0; const F = livello(p).fasi;
+    for (let i = 0; i < p.fase; i++) m += F[i].metallo;
+    if (p.lavoro) m += F[p.lavoro.n - 1].metallo;
+    stiva.metallo += Math.round(m / 2);
+    togliGrafica(p);
+    lista = lista.filter(x => x !== p);
+    avviso(`${p.nome} smontato: +${num(m / 2)} t di metallo`, 4000);
+  }
+  function studia(){
+    const T = C.tecnologiaGalassie;
+    if (tec.galassie || tec.ricerca) return;
+    if (!lista.some(p => p.liv === 1 && p.fase >= 6)){ avviso('Prima finisci un portale di livello 1 (attivo)', 4500); return; }
+    const m = [];
+    if (stiva.metallo < T.metallo) m.push(`${num(T.metallo - stiva.metallo)} t di metallo`);
+    if (stiva.esotica < T.esotica) m.push(`${num(T.esotica - stiva.esotica)} kg di materia esotica`);
+    if (m.length){ avviso('Per studiarla mancano: ' + m.join(', '), 5000); return; }
+    stiva.metallo -= T.metallo; stiva.esotica -= T.esotica;
+    tec.ricerca = {t: 0, T: T.tempo};
+    avviso('Ricerca iniziata: ' + T.nome + ' · ' + tempoTesto(T.tempo), 4000);
+  }
+
+  // ---------- tempi (col delta time del gioco: si fermano col menu) ----------
+  function aggiornaTempi(dt){
+    for (const p of lista){
+      const L = livello(p);
+      if (p.fase >= 2 && !p.spento){   // i collettori ricaricano l'energia (più la stella è luminosa, più in fretta)
+        const st = stellaDi(p.A), lum = st ? (st.lum || (st.buco ? 0.5 : 1)) : 1;
+        p.energia = Math.min(L.energiaMax, p.energia + L.ricarica * Math.max(0.3, Math.min(6, Math.sqrt(lum))) * dt);
+      }
+      if (p.lavoro){
+        p.lavoro.t += dt;
+        if (p.lavoro.t >= p.lavoro.T){
+          const n = p.lavoro.n; p.lavoro = null; p.fase = n;
+          if (n === 6){ p.stabilita = 100; p.spento = false; avviso(`${p.nome} è ATTIVO! Attraversa l'anello per saltare a ${p.dest.nome} (e ritorno)`, 6000); }
+          else if (n === 5) avviso(`${p.nome}: la seconda bocca è arrivata a ${p.dest.nome}. Ora la fase 6: sincronizzazione (P)`, 6000);
+          else avviso(`${p.nome}: fase ${n} completata (${L.fasi[n - 1].nome}). Prossima: ${L.fasi[n].nome} (P)`, 5000);
+        }
+      }
+    }
+    if (tec.ricerca){
+      tec.ricerca.t += dt;
+      if (tec.ricerca.t >= tec.ricerca.T){ tec.ricerca = null; tec.galassie = true; avviso('Tecnologia studiata: ' + C.tecnologiaGalassie.nome + '. Ora puoi costruire portali di livello 2 (P)', 6000); }
+    }
+    if (attesa > 0) attesa = Math.max(0, attesa - dt);
+  }
+
+  // ---------- raccolta (tieni premuto X) ----------
+  let raccolta = '', tAvvisoRaccolta = 0;
+  function raccogli(dt){
+    raccolta = '';
+    if (!tasti.KeyX || salto) return;
+    const R_ = C.raccolta;
+    if (!volo || posatoSu){
+      const c = suCorpo || posatoSu;
+      const k = c ? (c.atterrabile === false ? 0 : R_.metalloCorpo) : R_.metalloTerra;
+      if (k){ stiva.metallo += k * dt; raccolta = `Estrai metallo da ${c ? c.nome : 'Terra'}: +${num(k)} t al secondo`; return; }
+    } else {
+      const st = stellaQui(), d = pos.distanceTo(posMondo(st, _w)), rr = st.raggio || RAGGIO_SOLE;
+      if (d < R_.esoticaRaggi * rr){
+        const k = R_.esotica[st.buco ? 'BH' : st.tipo] || R_.esotica.altro;
+        stiva.esotica += k * dt; raccolta = `Raccogli materia esotica da ${st.nome}: +${num(k, 1)} kg al secondo`; return;
+      }
+    }
+    if (performance.now() > tAvvisoRaccolta){
+      tAvvisoRaccolta = performance.now() + 5000;
+      avviso('X raccoglie: metallo stando in piedi su un pianeta o una luna, materia esotica volando vicino a una stella (meglio nane bianche e buchi neri)', 5500);
+    }
+  }
+
+  // ---------- il salto ----------
+  let salto = null, attesa = 0, tAvvisoPortale = 0;
+  const _loc = V3(), _prevC = V3(), _qWi = new THREE.Quaternion();
+  function locale(b, out){   // dove sei rispetto alla bocca (z = davanti)
+    boccaW(b, _w);
+    boccaQ(b, _qWi).invert();
+    return out.copy(pos).sub(_w).applyQuaternion(_qWi);
+  }
+  function controllaAttraversamento(dt){
+    for (const p of lista){
+      for (const b of boccheDi(p)){
+        if (!boccaQui(b)){ b._prev = null; continue; }
+        locale(b, _loc);
+        const r = livello(p).raggio, prev = b._prev ? _prevC.copy(b._prev) : null;
+        b._prev = (b._prev || V3()).copy(_loc);
+        if (!prev || salto) continue;
+        const passo = prev.distanceTo(_loc);
+        if (passo > velV.length() * dt * 2 + 5000) continue;   // ti sei spostato da solo (teletrasporto, cambio di sistema)
+        if ((prev.z > 0) === (_loc.z > 0)) continue;
+        const t = prev.z / (prev.z - _loc.z), x = prev.x + (_loc.x - prev.x) * t, y = prev.y + (_loc.y - prev.y) * t;
+        if (Math.hypot(x, y) > r * 0.9) continue;
+        entra(p, b);
+        if (salto) return;
+      }
+    }
+  }
+  function entra(p, b){
+    if (attesa > 0) return;
+    const L = livello(p), avvisa = (t) => { if (performance.now() > tAvvisoPortale){ tAvvisoPortale = performance.now() + 3000; avviso(t, 4500); } };
+    if (p.fase < 6) return avvisa(`${p.nome} non è ancora finito (fase ${p.fase} di 6): P per il pannello`);
+    if (p.spento || p.stabilita <= 0) return avvisa(`${p.nome} è spento: stabilità 0%. Riparalo con la materia esotica (P)`);
+    if (p.energia < L.costoSalto) return avvisa(`Energia insufficiente: servono ${num(L.costoSalto)}, ce ne sono ${num(p.energia)}. Aspetta che i collettori la ricarichino`);
+    const verso = b === p.A ? p.B : p.A;
+    p.energia -= L.costoSalto;
+    // instabile: il salto può portarti in un sistema già visitato, a caso (mai in un buco nero)
+    let caso = null;
+    if (p.stabilita < C.sogliaInstabile && Math.random() < 0.15 + 0.7 * (1 - p.stabilita / C.sogliaInstabile)) caso = sistemaCasuale([stellaDi(b).id, stellaDi(verso).id]);
+    p.stabilita = Math.max(0, p.stabilita - L.caloStabilita * (0.8 + Math.random() * 0.4));
+    p.salti++;
+    salto = {t: 0, p, da: b, verso, caso, fatto: false, fov: camera.fov};
+    for (const k in tasti) tasti[k] = false;
+    if (typeof impostaAutoAvanti === 'function' && autoAvanti) impostaAutoAvanti(false);
+  }
+  function sistemaCasuale(evita){
+    const ids = [...visitati].filter(id => !evita.includes(id));
+    for (let i = 0; i < 12 && ids.length; i++){
+      const id = ids[Math.floor(Math.random() * ids.length)], st = id === 'sole' ? STELLA_SOLE : stellaDaId(id);
+      if (st && !st.buco && st.tipo !== 'BH') return st;
+    }
+    return evita.includes('sole') ? null : STELLA_SOLE;
+  }
+  function entraNelSistema(st){
+    if (suoloDi) staccaSuolo();
+    suCorpo = null; posatoSu = null;
+    teletrasporto.trovaCorpo(st.sole || st.id === 'sole' ? SOLE : {eStella: st, nome: st.nome});
+    aggiornaSistema();
+  }
+  // ti mette vicino a una bocca: a "dist" davanti, guardando verso "guarda" (+1 = fuori, -1 = verso l'anello)
+  function mettiDavanti(W, qW, dist, verso){
+    _n.set(0, 0, 1).applyQuaternion(qW);
+    pos.copy(W).addScaledVector(_n, dist);
+    volo = true; aTerra = false; velSu = 0; velV.set(0, 0, 0);
+    spintaVolo = 1; tVoloContinuo = 0; mouseX = mouseY = 0;
+    _f.copy(_n).multiplyScalar(verso);
+    _s.set(0, 1, 0).applyQuaternion(qW);
+    _s.addScaledVector(_f, -_s.dot(_f)).normalize();
+    _r.crossVectors(_s, _f);
+    orient.setFromRotationMatrix(mBase.makeBasis(_r, _s, _f));
+    assiVolo();
+    rif.copy(_f); guarda.copy(_f);
+    su.copy(_s);
+    for (const k in tasti) tasti[k] = false;
+    aggiornaVicine(true);
+    cieloStelle.gFatto[0] = NaN;
+    if (typeof cieloLontano !== 'undefined') cieloLontano.daRifare = true;
+    ultimoTesto = '';
+    for (const p of lista) for (const b of boccheDi(p)) b._prev = null;
+  }
+  function eseguiSalto(s){
+    const p = s.p, L = livello(p);
+    if (s.caso){
+      entraNelSistema(s.caso);
+      const pS = puntoSicuro(s.caso, Math.floor(Math.random() * 1e6));
+      const W = posMondo(s.caso, V3()).add(_o.fromArray(pS.off).applyQuaternion(qF));
+      const qW = new THREE.Quaternion().copy(qF).multiply(_q.fromArray(pS.q));
+      mettiDavanti(W, qW, 0, 1);
+      s.testo = `Il portale era instabile: sei finito a ${s.caso.nome}! Usa la mappa (M, G) o il teletrasporto (T) per tornare`;
+    } else {
+      const st = stellaDi(s.verso);
+      entraNelSistema(st);
+      const W = boccaW(s.verso, V3()), qW = boccaQ(s.verso, new THREE.Quaternion());
+      mettiDavanti(W, qW, L.raggio * C.uscita, 1);
+      s.testo = `Arrivato a ${st.nome}` + (s.verso.gal !== s.da.gal ? ` (${s.verso.gal})` : '') + ` con ${p.nome} · energia ${num(p.energia)} · stabilità ${num(p.stabilita)}%`;
+    }
+    if (p.stabilita <= 0){ p.spento = true; s.testo += ' · il portale si è spento: riparalo con la materia esotica'; }
+  }
+  function avanzaSalto(dt){
+    const s = salto;
+    s.t += dt;
+    for (const k in tasti) tasti[k] = false;
+    velV.set(0, 0, 0);
+    if (!s.fatto && s.t >= C.momentoCambio){ s.fatto = true; try { eseguiSalto(s); } catch(e){ console.error(e); s.testo = 'Salto non riuscito'; } }
+    if (s.t >= C.durataSalto){
+      camera.fov = s.fov; camera.updateProjectionMatrix();
+      salto = null; attesa = C.attesaDopoSalto;
+      avviso(s.testo || '', 6000);
+      orologio.getDelta();
+    }
+  }
+  // "Vai al portale" dal pannello: davanti all'anello, guardandolo (W per entrare)
+  function vaiA(p, b){
+    if (salto) return;
+    const st = stellaDi(b); if (!st){ avviso('Non trovo il sistema di questo portale', 3000); return; }
+    entraNelSistema(st);
+    const W = boccaW(b, V3()), qW = boccaQ(b, new THREE.Quaternion());
+    mettiDavanti(W, qW, livello(p).raggio * 6, -1);
+    avviso(`Davanti a ${p.nome} (${st.nome})` + (p.fase >= 6 ? ': vola avanti con W per attraversarlo' : ''), 4500);
+  }
+
+  // ---------- grafica ----------
+  // ogni bocca ha un gruppo 3D (layer 3, disegnato in un passaggio suo con near piccolo, come le navi)
+  const LAYER = 3;
+  luceAmbiente.layers.enable(LAYER); sole.layers.enable(LAYER);
+  const N_SEG = 24, N_PART = 360;
+  const GEO = {
+    seg: new THREE.TorusGeometry(1, 0.055, 10, 4, 2 * Math.PI / N_SEG + 0.004),
+    interno: new THREE.TorusGeometry(0.86, 0.018, 6, 120),
+    dente: new THREE.BoxGeometry(0.035, 0.05, 0.05),
+    nodo: new THREE.BoxGeometry(0.12, 0.12, 0.16),
+    luce: new THREE.BoxGeometry(0.035, 0.035, 0.03),
+    braccio: new THREE.CylinderGeometry(0.012, 0.012, 0.5, 6),
+    pannello: new THREE.BoxGeometry(0.5, 0.008, 0.26),
+    serbatoio: new THREE.SphereGeometry(0.07, 14, 10),
+    varco: new THREE.CircleGeometry(0.92, 72),
+    scafo: new THREE.BoxGeometry(0.16, 0.1, 0.42),
+    motore: new THREE.SphereGeometry(0.045, 10, 8),
+    mini: new THREE.TorusGeometry(0.12, 0.018, 6, 30)
+  };
+  const MAT_METALLO = new THREE.MeshStandardMaterial({color: 0x8d949e, metalness: 0.55, roughness: 0.38});
+  const MAT_SCURO = new THREE.MeshStandardMaterial({color: 0x3b4048, metalness: 0.5, roughness: 0.55});
+  const MAT_PANNELLO = new THREE.MeshStandardMaterial({color: 0x14254a, metalness: 0.3, roughness: 0.3, emissive: 0x0a1a3a, emissiveIntensity: 0.6});
+  const VS_VARCO = `#include <common>
+    #include <logdepthbuf_pars_vertex>
+    varying vec2 vUv;
+    void main(){ vUv = position.xy / 0.92; vec4 p = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * p;
+    #include <logdepthbuf_vertex>
+    }`;
+  const FS_VARCO = `uniform float uT, uApre, uInst, uLuce; uniform vec3 uCol, uCol2;
+    varying vec2 vUv;
+    #include <logdepthbuf_pars_fragment>
+    float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float rum(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+    void main(){
+      #include <logdepthbuf_fragment>
+      float r = length(vUv) / max(uApre, 0.001);
+      if (r > 1.0) discard;
+      float a = atan(vUv.y, vUv.x);
+      // vortice: l'angolo gira di più verso il centro (la "distorsione" dello spazio)
+      float giro = a + 2.6 / (r + 0.18) - uT * 1.3;
+      vec2 q = vec2(cos(giro), sin(giro)) * (1.0 + r * 3.0);
+      float n = rum(q * 2.2 + uT * 0.3) * 0.6 + rum(q * 5.0 - uT * 0.5) * 0.4;
+      float bracci = 0.5 + 0.5 * sin(giro * 3.0 + n * 4.0);
+      float bordo = smoothstep(0.72, 1.0, r) * (1.0 - smoothstep(0.97, 1.0, r));
+      float centro = exp(-r * r * 9.0);
+      // stelline dell'altra parte, storte dal vortice
+      vec2 sq = vec2(giro * 6.0, log(r + 0.05) * 10.0 - uT * 0.8);
+      float st = step(0.985, h(floor(sq * 3.0))) * (1.0 - r);
+      float tremo = 1.0 + uInst * (sin(uT * 23.0 + a * 5.0) * 0.35 + (h(vec2(floor(uT * 12.0), 3.0)) - 0.5) * 0.8);
+      vec3 col = mix(uCol2, uCol, bracci * n) * (0.35 + 0.9 * bracci * n) + uCol * bordo * 2.2 + vec3(1.0, 0.95, 1.0) * centro * 1.6 + vec3(st);
+      float alfa = clamp((0.55 + 0.45 * n) * (1.0 - smoothstep(0.985, 1.0, r)) + centro, 0.0, 1.0);
+      gl_FragColor = vec4(col * uLuce * tremo, alfa * uLuce);
+    }`;
+  const grafiche = new Map();   // bocca -> {g, ...}
+  function creaGrafica(p, b){
+    const g = new THREE.Group(), r = livello(p).raggio, eA = b === p.A;
+    const segs = [];
+    for (let i = 0; i < N_SEG; i++){ const m = new THREE.Mesh(GEO.seg, MAT_METALLO); m.rotation.z = i * 2 * Math.PI / N_SEG; g.add(m); segs.push(m); }
+    const nodi = [];
+    for (let i = 0; i < 8; i++){ const m = new THREE.Mesh(GEO.nodo, MAT_SCURO), a = i * Math.PI / 4; m.position.set(Math.cos(a), Math.sin(a), 0); m.rotation.z = a; g.add(m); nodi.push(m); }
+    const matLuci = new THREE.MeshBasicMaterial({color: 0x222222});
+    const luci = [];
+    for (let i = 0; i < N_SEG; i++){ const a = (i + 0.5) * 2 * Math.PI / N_SEG; for (const z of [0.06, -0.06]){ const m = new THREE.Mesh(GEO.luce, matLuci); m.position.set(Math.cos(a) * 1.0, Math.sin(a) * 1.0, z); m.rotation.z = a; g.add(m); luci.push(m); } }
+    const interno = new THREE.Group();
+    const matInterno = new THREE.MeshStandardMaterial({color: 0x6c7480, metalness: 0.6, roughness: 0.3, emissive: 0x000000});
+    interno.add(new THREE.Mesh(GEO.interno, matInterno));
+    for (let i = 0; i < 36; i++){ const a = i * 2 * Math.PI / 36, m = new THREE.Mesh(GEO.dente, matInterno); m.position.set(Math.cos(a) * 0.86, Math.sin(a) * 0.86, 0); m.rotation.z = a; interno.add(m); }
+    g.add(interno);
+    // collettori (solo la prima bocca: è quella vicino alla stella dei collettori) e il fascio di energia verso la stella
+    const collettori = new THREE.Group();
+    if (eA){
+      for (let i = 0; i < 4; i++){
+        const a = Math.PI / 4 + i * Math.PI / 2, br = new THREE.Mesh(GEO.braccio, MAT_SCURO);
+        br.position.set(Math.cos(a) * 1.3, Math.sin(a) * 1.3, 0); br.rotation.z = a - Math.PI / 2; collettori.add(br);
+        const pa = new THREE.Mesh(GEO.pannello, MAT_PANNELLO); pa.position.set(Math.cos(a) * 1.6, Math.sin(a) * 1.6, 0); pa.rotation.set(Math.PI / 2, 0, a); collettori.add(pa);
+      }
+    }
+    const geoFascio = new THREE.BufferGeometry();
+    geoFascio.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 3));
+    geoFascio.setAttribute('color', new THREE.Float32BufferAttribute([0.5, 0.9, 1, 0, 0, 0], 3));
+    const fascio = new THREE.Line(geoFascio, new THREE.LineBasicMaterial({vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false}));
+    fascio.frustumCulled = false;
+    collettori.add(fascio);
+    g.add(collettori);
+    const matSerb = new THREE.MeshStandardMaterial({color: 0x40205a, metalness: 0.2, roughness: 0.25, emissive: 0xb050ff, emissiveIntensity: 0});
+    const serbatoi = [];
+    for (let i = 0; i < 6; i++){ const a = i * Math.PI / 3 + Math.PI / 6, m = new THREE.Mesh(GEO.serbatoio, matSerb); m.position.set(Math.cos(a) * 1.09, Math.sin(a) * 1.09, 0); g.add(m); serbatoi.push(m); }
+    const uV = {uT: {value: 0}, uApre: {value: 0}, uInst: {value: 0}, uLuce: {value: 1}, uCol: {value: new THREE.Color(0.55, 0.8, 1.0)}, uCol2: {value: new THREE.Color(0.35, 0.1, 0.6)}};
+    const varco = new THREE.Mesh(GEO.varco, new THREE.ShaderMaterial({uniforms: uV, vertexShader: VS_VARCO, fragmentShader: FS_VARCO,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide}));   // non "additivo": si vede anche davanti a una stella
+    g.add(varco);
+    // particelle che girano e cadono nel varco
+    const pp = new Float32Array(N_PART * 3), dati = [];
+    for (let i = 0; i < N_PART; i++) dati.push({a: Math.random() * Math.PI * 2, r: 0.2 + Math.random() * 1.4, v: 0.15 + Math.random() * 0.35, z: (Math.random() - 0.5) * 0.3});
+    const geoP = new THREE.BufferGeometry(); geoP.setAttribute('position', new THREE.BufferAttribute(pp, 3));
+    const matP = new THREE.PointsMaterial({color: 0xb9d8ff, size: r * 0.03, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false});
+    const punti = new THREE.Points(geoP, matP); punti.frustumCulled = false;
+    g.add(punti);
+    // la scintilla della saldatura (fase 1) e la nave cargo (fase 5)
+    const scintilla = new THREE.Mesh(GEO.motore, new THREE.MeshBasicMaterial({color: 0xfff2c0}));
+    g.add(scintilla);
+    const nave = new THREE.Group();
+    nave.add(new THREE.Mesh(GEO.scafo, MAT_SCURO));
+    const mini = new THREE.Mesh(GEO.mini, new THREE.MeshStandardMaterial({color: 0x9aa3ad, metalness: 0.6, roughness: 0.3, emissive: 0x5a2a90, emissiveIntensity: 0.8}));
+    mini.position.set(0, 0.11, 0.02); mini.rotation.x = Math.PI / 2; nave.add(mini);
+    for (const x of [-0.05, 0.05]){ const m = new THREE.Mesh(GEO.motore, new THREE.MeshBasicMaterial({color: 0xffa050})); m.position.set(x, 0, 0.22); nave.add(m); }
+    g.add(nave);
+    g.scale.setScalar(r);
+    g.traverse(o => { o.layers.set(LAYER); });
+    scene.add(g);
+    const G = {g, segs, nodi, luci, matLuci, interno, matInterno, collettori, fascio, geoFascio, serbatoi, matSerb, varco, uV, punti, geoP, pp, dati, matP, scintilla, nave, giro: 0};
+    grafiche.set(b, G);
+    return G;
+  }
+  function togliGrafica(p){ for (const b of [p.A, p.B]) if (b && grafiche.has(b)) liberaGrafica(b); }
+  function liberaGrafica(b){
+    const G = grafiche.get(b); if (!G) return;
+    scene.remove(G.g);
+    G.matLuci.dispose(); G.matInterno.dispose(); G.matSerb.dispose(); G.varco.material.dispose(); G.geoP.dispose(); G.matP.dispose(); G.geoFascio.dispose(); G.fascio.material.dispose();
+    G.scintilla.material.dispose(); G.nave.children.forEach(m => { if (m.material !== MAT_SCURO) m.material.dispose(); });
+    grafiche.delete(b);
+  }
+  function togliTutteLeGrafiche(){ for (const b of [...grafiche.keys()]) liberaGrafica(b); }
+  // come appare una bocca adesso (cambia a ogni fase)
+  const _col = new THREE.Color();
+  function aggiornaGrafica(p, b, G, dt, tempo){
+    const L = livello(p), eA = b === p.A, lav = p.lavoro, n = lav ? lav.n : 0, prog = lav ? lav.t / lav.T : 0;
+    const fatto = k => eA ? p.fase >= k : p.fase >= 5 && (k <= 5 || p.fase >= k);
+    // 1. anello: i pezzi compaiono uno alla volta
+    const nSeg = fatto(1) ? N_SEG : n === 1 ? Math.max(1, Math.ceil(prog * N_SEG)) : 0;
+    G.segs.forEach((m, i) => m.visible = i < nSeg);
+    G.nodi.forEach((m, i) => m.visible = nSeg >= (i + 1) * 3);
+    G.interno.visible = nSeg === N_SEG;
+    G.scintilla.visible = n === 1 && eA;
+    if (G.scintilla.visible){ const a = (nSeg - 0.5) * 2 * Math.PI / N_SEG; G.scintilla.position.set(Math.cos(a), Math.sin(a), 0.07); G.scintilla.scale.setScalar(0.4 + Math.random() * 0.9); }
+    // 2. energia: collettori e luci azzurre che si accendono con l'energia
+    const conEnergia = fatto(2) || (n === 2 && eA);
+    G.collettori.visible = eA && conEnergia;
+    G.collettori.scale.setScalar(fatto(2) ? 1 : Math.max(0.05, prog));
+    if (G.collettori.visible){   // il fascio verso la stella (dove stanno i collettori)
+      const st = stellaDi(p.A);
+      posMondo(st, _w).sub(boccaW(b, _w2)).applyQuaternion(boccaQ(b, _q).invert());
+      const lung = Math.min(_w.length() / L.raggio, 60);
+      _w.normalize().multiplyScalar(lung);
+      const a = G.geoFascio.attributes.position; a.setXYZ(1, _w.x, _w.y, _w.z); a.needsUpdate = true;
+      G.fascio.material.opacity = 0.35 + 0.25 * Math.sin(tempo * 3);
+    }
+    const livE = p.energia / L.energiaMax, attivo = p.fase >= 6 && !p.spento;
+    if (p.spento) _col.setRGB(Math.sin(tempo * 6) > 0 ? 0.9 : 0.15, 0.05, 0.05);
+    else if (attivo) _col.setRGB(0.3, 0.85, 1).multiplyScalar(0.6 + 0.4 * Math.sin(tempo * 2.5));
+    else if (conEnergia || !eA && p.fase >= 5) _col.setRGB(0.15, 0.5, 0.75).multiplyScalar(0.3 + 0.7 * livE);
+    else _col.setRGB(0.08, 0.08, 0.08);
+    G.matLuci.color.copy(_col);
+    G.matInterno.emissive.copy(_col).multiplyScalar(0.35);
+    // 3. materia esotica: i serbatoi viola si riempiono
+    const serb = fatto(3) ? 1 : n === 3 && eA ? prog : 0;
+    G.serbatoi.forEach((m, i) => m.visible = serb > i / 6);
+    G.matSerb.emissiveIntensity = serb * (0.8 + 0.4 * Math.sin(tempo * 4));
+    // 4. varco: nasce piccolissimo e si allarga
+    let apre = 0;
+    if (fatto(4)) apre = 1; else if (n === 4 && eA) apre = 0.02 + 0.98 * prog * prog;
+    if (!eA && p.fase < 5) apre = 0;
+    const sincro = n === 6;
+    G.varco.visible = apre > 0 && !p.spento;
+    G.uV.uApre.value = apre;
+    G.uV.uT.value = tempo;
+    const inst = attivo ? Math.max(0, 1 - p.stabilita / 60) : sincro ? 1 - prog : 0.8;
+    G.uV.uInst.value = inst;
+    G.uV.uLuce.value = attivo ? 1 : sincro ? 0.55 + 0.45 * prog : 0.45;
+    // colore: azzurro e viola quando è stabile, verso il rosso quando è instabile
+    const k = Math.max(0, Math.min(1, (p.stabilita - 10) / 50));
+    G.uV.uCol.value.setRGB(0.55 + 0.45 * (1 - k), 0.8 * k + 0.25, 1.0 * k + 0.2);
+    G.uV.uCol2.value.setRGB(0.35, 0.1 * k, 0.6 * k + 0.1);
+    // l'anello interno gira (più veloce mentre si sincronizza)
+    G.giro += dt * (attivo ? 0.35 : sincro ? 0.3 + 3 * prog : apre > 0 ? 0.15 : 0);
+    G.interno.rotation.z = G.giro;
+    // particelle: girano attorno e cadono nel varco
+    G.punti.visible = apre > 0.2 && !p.spento;
+    if (G.punti.visible){
+      const vel = attivo ? 1 : 0.5;
+      for (let i = 0; i < N_PART; i++){
+        const d = G.dati[i];
+        d.a += dt * vel * (0.6 / (d.r + 0.2)); d.r -= dt * d.v * vel * 0.35;
+        if (d.r < 0.05){ d.r = 1.2 + Math.random() * 0.5; d.a = Math.random() * Math.PI * 2; }
+        const rr = d.r * apre;
+        G.pp[3 * i] = Math.cos(d.a) * rr; G.pp[3 * i + 1] = Math.sin(d.a) * rr; G.pp[3 * i + 2] = d.z * d.r;
+      }
+      G.geoP.attributes.position.needsUpdate = true;
+      G.matP.color.copy(G.uV.uCol.value);
+    }
+    // 5. la nave cargo parte con la seconda bocca (si vede solo i primi secondi)
+    G.nave.visible = eA && n === 5 && lav.t < 45;
+    if (G.nave.visible){
+      const t = lav.t, z = -(0.6 + 0.004 * t * t * t);
+      G.nave.position.set(0.0, 0.0, z); G.nave.rotation.set(0, 0, 0);
+    }
+  }
+  // ogni fotogramma: le bocche nel sistema in cui sei, vicine alla telecamera
+  let tempoG = 0;
+  function preparaGrafica(dt){
+    tempoG += dt;
+    let qualcuna = false;
+    for (const p of lista){
+      for (const b of boccheDi(p)){
+        let G = grafiche.get(b);
+        if (!boccaQui(b)){ if (G) liberaGrafica(b); continue; }
+        boccaW(b, _w);
+        const d = _w.distanceTo(camera.position), r = livello(p).raggio;
+        if (d > r * C.distanzaDisegno){ if (G) G.g.visible = false; continue; }
+        if (!G) G = creaGrafica(p, b);
+        G.g.visible = true; qualcuna = true;
+        G.g.position.copy(_w); boccaQ(b, G.g.quaternion);
+        aggiornaGrafica(p, b, G, dt, tempoG);
+      }
+    }
+    return qualcuna;
+  }
+
+  // ---------- segnalini delle bocche sullo schermo ----------
+  const elSegni = document.createElement('div');
+  elSegni.id = 'segniPortali';
+  document.body.appendChild(elSegni);
+  const segni = [];
+  function disegnaSegni(){
+    let k = 0;
+    if (inPartita && !inPausa && !salto && !mappaAperta && !mappaGalAperta){
+      for (const p of lista) for (const b of boccheDi(p)){
+        if (!boccaQui(b)) continue;
+        boccaW(b, _w);
+        const d = _w.distanceTo(camera.position), r = livello(p).raggio;
+        if (d < r * 4) continue;
+        _l.copy(_w).applyMatrix4(camera.matrixWorldInverse);
+        if (_l.z > 0) continue;
+        _l.copy(_w).project(camera);
+        if (Math.abs(_l.x) > 1.05 || Math.abs(_l.y) > 1.05) continue;
+        let el = segni[k];
+        if (!el){ el = document.createElement('div'); el.className = 'segnoPortale'; el.innerHTML = '<div class="anello"></div><div class="scritta"></div>'; elSegni.appendChild(el); segni.push(el); }
+        el.style.display = 'block';
+        el.style.transform = `translate(${((_l.x + 1) / 2 * innerWidth - 13).toFixed(1)}px,${((1 - _l.y) / 2 * innerHeight - 13).toFixed(1)}px)`;
+        const stato = p.fase >= 6 ? (p.spento ? 'spento' : 'attivo') : `fase ${p.fase}/6`;
+        const testo = `${p.nome}${b === p.B ? ' (2ª bocca)' : ''} · ${stato} · ${distanzaTesto(d)}`;
+        if (el._t !== testo){ el._t = testo; el.lastChild.textContent = testo; }
+        el.classList.toggle('attivo', p.fase >= 6 && !p.spento);
+        k++;
+      }
+    }
+    for (let i = k; i < segni.length; i++) if (segni[i].style.display !== 'none') segni[i].style.display = 'none';
+  }
+
+  // ---------- transizione del salto: stelle allungate, poi un lampo che nasconde il cambio ----------
+  const cvT = document.createElement('canvas');
+  cvT.id = 'saltoPortale';
+  document.body.appendChild(cvT);
+  const gT = cvT.getContext('2d');
+  const scie = [];
+  for (let i = 0; i < 260; i++) scie.push({a: Math.random() * Math.PI * 2, r: 0.05 + Math.random() * 0.95, l: 0.3 + Math.random(), c: Math.random()});
+  function disegnaTransizione(){
+    if (!salto){ if (cvT.style.display !== 'none') cvT.style.display = 'none'; return; }
+    const t = salto.t, T1 = C.momentoCambio, T2 = C.durataSalto;
+    if (cvT.width !== innerWidth || cvT.height !== innerHeight){ cvT.width = innerWidth; cvT.height = innerHeight; }
+    cvT.style.display = 'block';
+    const W = cvT.width, H = cvT.height, cx = W / 2, cy = H / 2, M = Math.hypot(cx, cy);
+    gT.clearRect(0, 0, W, H);
+    // quanto sono allungate le stelle: crescono fino al lampo, poi tornano normali
+    const k = t < T1 ? Math.pow(t / T1, 2) : Math.max(0, 1 - (t - T1) / (T2 - T1));
+    const buio = t < T1 ? 0.55 * t / T1 : 0.55 * Math.max(0, 1 - (t - T1) / (T2 - T1) * 1.6);
+    gT.fillStyle = `rgba(0,0,10,${buio.toFixed(3)})`; gT.fillRect(0, 0, W, H);
+    gT.lineCap = 'round';
+    for (const s of scie){
+      const r0 = s.r * M * (1 - 0.3 * k), r1 = r0 + s.l * M * 0.9 * k + 2;
+      const ca = Math.cos(s.a), sa = Math.sin(s.a);
+      gT.strokeStyle = s.c < 0.5 ? `rgba(200,225,255,${(0.35 + 0.6 * k).toFixed(3)})` : `rgba(190,150,255,${(0.3 + 0.55 * k).toFixed(3)})`;
+      gT.lineWidth = 1 + 2.5 * k * s.l;
+      gT.beginPath(); gT.moveTo(cx + ca * r0, cy + sa * r0); gT.lineTo(cx + ca * r1, cy + sa * r1); gT.stroke();
+    }
+    // il lampo: sale poco prima del cambio, copre tutto, poi svanisce
+    const lampo = t < T1 - 0.3 ? 0 : t < T1 ? (t - (T1 - 0.3)) / 0.3 : t < T1 + 0.12 ? 1 : Math.max(0, 1 - (t - T1 - 0.12) / (T2 - T1 - 0.12));
+    if (lampo > 0){
+      const gr = gT.createRadialGradient(cx, cy, 0, cx, cy, M);
+      gr.addColorStop(0, `rgba(255,255,255,${lampo})`);
+      gr.addColorStop(0.6, `rgba(225,215,255,${lampo})`);
+      gr.addColorStop(1, `rgba(170,150,255,${lampo * 0.9})`);
+      gT.fillStyle = gr; gT.fillRect(0, 0, W, H);
+    }
+    // la telecamera si allarga come per la velocità
+    camera.fov = salto.fov + 40 * k; camera.updateProjectionMatrix();
+  }
+
+  // ---------- pannello (tasto P) ----------
+  const css = document.createElement('style');
+  css.textContent = `
+    #pannelloPortali{position:fixed;right:14px;top:60px;width:400px;max-height:calc(100vh - 220px);overflow:auto;background:rgba(6,10,24,.9);color:#fff;
+      border:1px solid rgba(150,120,255,.45);border-radius:12px;padding:12px 14px;z-index:9;display:none;font-size:14px;line-height:1.4;box-shadow:0 0 24px rgba(120,80,255,.25)}
+    #pannelloPortali h2{margin:0 0 6px;font-size:20px;color:#d8c8ff}
+    #pannelloPortali h3{margin:12px 0 4px;font-size:16px;color:#bfe6ff}
+    #pannelloPortali .x{position:absolute;right:8px;top:4px;background:none;border:none;color:#fff;font-size:24px;cursor:pointer;width:auto;margin:0;padding:0 6px}
+    #pannelloPortali button{width:auto;margin:4px 4px 0 0;padding:6px 10px;font-size:14px;border-radius:7px;border:none;background:#5b3fd0;color:#fff;cursor:pointer}
+    #pannelloPortali button:hover{background:#7556f0}
+    #pannelloPortali button.no{background:rgba(255,255,255,.15);color:#bbb}
+    #pannelloPortali button.rosso{background:#8a2a2a}
+    #pannelloPortali .barra{height:9px;background:rgba(255,255,255,.12);border-radius:5px;overflow:hidden;margin:2px 0 6px}
+    #pannelloPortali .barra div{height:100%;background:linear-gradient(90deg,#4fd8ff,#b070ff)}
+    #pannelloPortali .barra.en div{background:linear-gradient(90deg,#2a8cff,#7fe8ff)}
+    #pannelloPortali .barra.st div{background:linear-gradient(90deg,#ff5050,#ffd050 40%,#60ff90)}
+    #pannelloPortali .manca{color:#ff9a8a}
+    #pannelloPortali .ok{color:#8affb0}
+    #pannelloPortali .fasi{display:flex;gap:3px;margin:6px 0}
+    #pannelloPortali .fasi span{flex:1;text-align:center;font-size:11px;padding:3px 0;border-radius:4px;background:rgba(255,255,255,.1)}
+    #pannelloPortali .fasi span.f{background:#3a7a5a}
+    #pannelloPortali .fasi span.c{background:#6a4ad8}
+    #pannelloPortali .voce{background:rgba(255,255,255,.06);border-radius:8px;padding:6px 8px;margin:5px 0}
+    #pannelloPortali .nota{font-size:12.5px;opacity:.75}
+    #stivaPortali{position:fixed;right:12px;top:52px;color:#fff;background:rgba(0,0,0,.45);padding:5px 11px;border-radius:8px;font-size:13.5px;pointer-events:none;display:none;z-index:4;text-align:right;line-height:1.4}
+    #segniPortali{position:fixed;left:0;top:0;pointer-events:none;z-index:5}
+    .segnoPortale{position:absolute;left:0;top:0;display:none}
+    .segnoPortale .anello{width:20px;height:20px;border:3px solid #b98aff;border-radius:50%;box-shadow:0 0 8px #8a50ff}
+    .segnoPortale.attivo .anello{border-color:#7fe0ff;box-shadow:0 0 10px #40c0ff,inset 0 0 6px #b070ff}
+    .segnoPortale .scritta{position:absolute;left:30px;top:2px;color:#e0d0ff;font-weight:bold;font-size:12.5px;white-space:nowrap;text-shadow:0 0 4px #000,0 0 2px #000;background:rgba(10,0,25,.55);padding:0 5px;border-radius:4px}
+    #saltoPortale{position:fixed;inset:0;pointer-events:none;z-index:7;display:none}
+  `;
+  document.head.appendChild(css);
+  const elP = document.createElement('div'); elP.id = 'pannelloPortali';
+  document.body.appendChild(elP);
+  const elStiva = document.createElement('div'); elStiva.id = 'stivaPortali';
+  document.body.appendChild(elStiva);
+  let pannelloAperto = false, tPannello = 0, ultimoHtml = '';
+  function apriPannello(){
+    pannelloAperto = true; inPausa = true;
+    if (document.pointerLockElement) document.exitPointerLock();
+    for (const k in tasti) tasti[k] = false;
+    elP.style.display = 'block'; ultimoHtml = ''; disegnaPannello();
+  }
+  function chiudiPannello(){
+    pannelloAperto = false; elP.style.display = 'none';
+    inPausa = false; for (const k in tasti) tasti[k] = false;
+    orologio.getDelta(); bloccaMouse();
+  }
+  function barra(v, cls){ return `<div class="barra ${cls || ''}"><div style="width:${(Math.max(0, Math.min(1, v)) * 100).toFixed(1)}%"></div></div>`; }
+  function vicino(){   // il portale (e la bocca) più vicino a te, se è abbastanza vicino
+    let best = null, dB = C.distanzaPannello;
+    for (const p of lista) for (const b of boccheDi(p)){
+      if (!boccaQui(b)) continue;
+      const d = boccaW(b, _w).distanceTo(pos);
+      if (d < dB + livello(p).raggio * 10){ dB = d; best = {p, b, d}; }
+    }
+    return best;
+  }
+  function testoCosti(p, n){
+    const c = costi(p, n), v = [];
+    const voce = (x, have, u, cosa) => { if (x > 0) v.push(`<span class="${have >= x ? 'ok' : 'manca'}">${num(x)} ${u} ${cosa}</span>`); };
+    voce(c.metallo, stiva.metallo, 't', 'metallo'); voce(c.esotica, stiva.esotica, 'kg', 'materia esotica'); voce(c.energia, p.energia, '', 'energia');
+    const t = n === 5 ? 'viaggio della nave cargo (dipende dalla distanza)' : tempoTesto(livello(p).fasi[n - 1].tempo);
+    return (v.length ? v.join(' · ') + ' · ' : '') + t;
+  }
+  function htmlPortale(v){
+    const p = v.p, L = livello(p), b = v.b, h = [];
+    h.push(`<h3>${esc(p.nome)} · ${L.nome}${b === p.B ? ' · seconda bocca' : ''}</h3>`);
+    h.push(`<div class="nota">${esc(L.dove)} · a ${distanzaTesto(v.d)} da te · ${esc(stellaDi(p.A).nome)}${p.B ? ' ↔ ' + esc(p.B.nomeSt) + (p.B.gal !== p.A.gal ? ' (' + esc(p.B.gal) + ')' : '') : ''}</div>`);
+    h.push('<div class="fasi">' + L.fasi.map((f, i) => `<span class="${p.fase > i ? 'f' : p.lavoro && p.lavoro.n === i + 1 ? 'c' : ''}" title="${esc(f.descr)}">${i + 1}. ${esc(f.nome)}</span>`).join('') + '</div>');
+    if (p.lavoro){
+      const f = L.fasi[p.lavoro.n - 1];
+      h.push(`<div>Fase attuale: <b>${p.lavoro.n}. ${esc(f.nome)}</b> — ${esc(f.descr)}</div>`);
+      h.push(`<div>Avanzamento: ${num(100 * p.lavoro.t / p.lavoro.T)}% · mancano ${tempoTesto(p.lavoro.T - p.lavoro.t) || 'pochi istanti'}</div>` + barra(p.lavoro.t / p.lavoro.T));
+      if (p.lavoro.n === 5) h.push(`<div class="nota">La nave cargo viaggia verso ${esc(p.dest.nome)} (${alTesto(p.dest.al)}). Il primo viaggio è lento: dopo, con il portale, il salto dura 2 secondi.</div>`);
+    } else if (p.fase < 6){
+      const n = p.fase + 1, f = L.fasi[n - 1], m = mancano(p, n);
+      h.push(`<div>Fase ${p.fase} di 6 completata. Prossima: <b>${n}. ${esc(f.nome)}</b> — ${esc(f.descr)}</div>`);
+      h.push(`<div>Serve: ${testoCosti(p, n)}</div>`);
+      if (n === 5){
+        const st = stellaDaObiettivo(obiettivo), no = destinazioneNo(p, st);
+        h.push(`<div>Destinazione (il puntino azzurro): ${st ? '<b>' + esc(st.nome) + '</b> (' + esc(nomeGalassia(st)) + ', ' + alTesto(distG(st.G, stellaDi(p.A).G)) + ')' : 'nessuna'}</div>`);
+        if (no) h.push(`<div class="manca">${esc(no)}</div>`);
+        else { const al = distG(st.G, stellaDi(p.A).G); h.push(`<div class="nota">Viaggio della nave cargo: circa ${tempoTesto(L.viaggio.base + L.viaggio.perDecade * Math.log10(1 + al))}</div>`); }
+        h.push(`<button data-a="fase" data-p="${p.id}" class="${m.length || no ? 'no' : ''}">Fai partire la nave cargo</button>`);
+      } else h.push(`<button data-a="fase" data-p="${p.id}" class="${m.length ? 'no' : ''}">Avvia la fase ${n}</button>`);
+    } else {
+      h.push(`<div>Stato: ${p.spento ? '<b class="manca">SPENTO</b> (stabilità 0%): riparalo con la materia esotica' : '<b class="ok">ATTIVO</b>: attraversa l\'anello per saltare dall\'altra parte'} · salti fatti: ${p.salti}</div>`);
+    }
+    if (p.fase >= 2 || (p.lavoro && p.lavoro.n > 2)){
+      h.push(`<div>Energia: ${num(p.energia)} su ${num(L.energiaMax)} (ogni salto ne usa ${num(L.costoSalto)})</div>` + barra(p.energia / L.energiaMax, 'en'));
+    }
+    if (p.fase >= 6){
+      h.push(`<div>Stabilità: ${num(p.stabilita)}%${p.stabilita < C.sogliaInstabile ? ' <span class="manca">— instabile: il salto può portarti in un sistema a caso</span>' : ''}</div>` + barra(p.stabilita / 100, 'st'));
+      const manca = 100 - p.stabilita;
+      h.push(`<button data-a="stab" data-p="${p.id}" class="${manca < 0.5 || stiva.esotica < L.esoticaPerPunto * 0.5 ? 'no' : ''}">Stabilizza con materia esotica (${num(Math.min(stiva.esotica, manca * L.esoticaPerPunto), 1)} kg)</button>`);
+    }
+    h.push(`<button data-a="smonta" data-p="${p.id}" class="rosso">Smonta</button>`);
+    return h.join('');
+  }
+  function disegnaPannello(){
+    const h = [];
+    h.push('<button class="x" data-a="chiudi">×</button><h2>Portali (wormhole)</h2>');
+    h.push(`<div><b>Stiva:</b> ${num(stiva.metallo)} t di metallo · ${num(stiva.esotica, 1)} kg di materia esotica</div>`);
+    h.push('<div class="nota">Tieni premuto X: metallo stando in piedi su un pianeta o una luna, materia esotica volando vicino a una stella (le nane bianche e i buchi neri ne danno di più).</div>');
+    const v = vicino();
+    if (v) h.push(htmlPortale(v));
+    else {
+      h.push('<h3>Costruisci un portale qui</h3>');
+      for (const liv of [1, 2]){
+        const L = C.livelli[liv], no = puoiCostruireQui(liv), f = L.fasi[0];
+        h.push(`<div class="voce"><b>${L.nome}</b>: ${esc(L.dove)}. Anello di ${distanzaTesto(L.raggio * 2)}.<br>Fase 1: <span class="${stiva.metallo >= f.metallo ? 'ok' : 'manca'}">${num(f.metallo)} t di metallo</span> · ${tempoTesto(f.tempo)}<br>`
+          + (no ? `<span class="manca">${esc(no)}</span>` : `<button data-a="nuovo" data-l="${liv}" class="${stiva.metallo >= f.metallo ? '' : 'no'}">Costruisci qui (livello ${liv})</button>`) + '</div>');
+      }
+    }
+    // tecnologia
+    const T = C.tecnologiaGalassie;
+    h.push(`<h3>Tecnologia: ${esc(T.nome)}</h3>`);
+    if (tec.galassie) h.push('<div class="ok">Studiata: puoi costruire portali di livello 2.</div>');
+    else if (tec.ricerca) h.push(`<div>Ricerca in corso: ${num(100 * tec.ricerca.t / tec.ricerca.T)}%</div>` + barra(tec.ricerca.t / tec.ricerca.T));
+    else h.push(`<div class="nota">${esc(T.descr)}</div><div>Costa: <span class="${stiva.metallo >= T.metallo ? 'ok' : 'manca'}">${num(T.metallo)} t di metallo</span> · <span class="${stiva.esotica >= T.esotica ? 'ok' : 'manca'}">${num(T.esotica)} kg di materia esotica</span> · ${tempoTesto(T.tempo)}</div><button data-a="studia" class="${lista.some(p => p.liv === 1 && p.fase >= 6) && stiva.metallo >= T.metallo && stiva.esotica >= T.esotica ? '' : 'no'}">Studia</button>`);
+    // elenco
+    if (lista.length){
+      h.push('<h3>I tuoi portali</h3>');
+      for (const p of lista){
+        const stato = p.lavoro ? `fase ${p.lavoro.n}/6 in corso (${num(100 * p.lavoro.t / p.lavoro.T)}%)` : p.fase >= 6 ? (p.spento ? 'spento' : 'attivo') : `fase ${p.fase}/6 finita, aspetta te`;
+        h.push(`<div class="voce"><b>${esc(p.nome)}</b> (liv. ${p.liv}) · ${esc(p.A.nomeSt)}${p.B && p.fase >= 5 ? ' ↔ ' + esc(p.B.nomeSt) : ''} · ${stato}<br>`
+          + `<button data-a="vai" data-p="${p.id}">Vai al portale</button>` + (p.B && p.fase >= 5 ? `<button data-a="vaiB" data-p="${p.id}">Vai alla 2ª bocca</button>` : '') + '</div>');
+      }
+    }
+    h.push('<div class="nota">P o Esc: chiudi. Mentre il pannello è aperto il gioco è in pausa, ma i lavori dei portali vanno avanti.</div>');
+    const html = h.join('');
+    if (html !== ultimoHtml){ ultimoHtml = html; elP.innerHTML = html; }
+  }
+  elP.addEventListener('pointerdown', e => {
+    const bt = e.target.closest('button'); if (!bt) return;
+    e.preventDefault();
+    const a = bt.dataset.a, p = lista.find(x => x.id === +bt.dataset.p);
+    if (a === 'chiudi') return chiudiPannello();
+    if (a === 'nuovo'){ costruisci(+bt.dataset.l); }
+    else if (a === 'fase' && p) avviaFase(p, p.fase + 1);
+    else if (a === 'stab' && p) stabilizza(p);
+    else if (a === 'smonta' && p) smonta(p);
+    else if (a === 'studia') studia();
+    else if ((a === 'vai' || a === 'vaiB') && p){ chiudiPannello(); vaiA(p, a === 'vai' ? p.A : p.B); return; }
+    ultimoHtml = ''; disegnaPannello();
+  });
+  function aggiornaStiva(){
+    const mostra = inPartita && !pannelloAperto && (stiva.metallo > 0 || stiva.esotica > 0 || lista.length || raccolta);
+    const t = mostra ? `Metallo ${num(stiva.metallo)} t · Materia esotica ${num(stiva.esotica, 1)} kg` + (raccolta ? '<br><span style="color:#b8f0ff">' + esc(raccolta) + '</span>' : '') : '';
+    if (elStiva._t !== t){ elStiva._t = t; elStiva.innerHTML = t; elStiva.style.display = mostra ? 'block' : 'none'; }
+  }
+
+  // ---------- collegamento al gioco ----------
+  // tasti: P pannello; durante il salto i comandi sono bloccati (prima di tutti gli altri: "capture")
+  addEventListener('keydown', e => {
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;   // si sta scrivendo (per esempio nella ricerca)
+    if (salto && inPartita && !inPausa){ if (e.code !== 'Escape'){ e.stopImmediatePropagation(); e.preventDefault(); } return; }
+    if (pannelloAperto){
+      e.stopImmediatePropagation();
+      if (!e.repeat && (e.code === 'KeyP' || e.code === 'Escape')) chiudiPannello();
+      return;
+    }
+    if (inPausa || mappaAperta || mappaGalAperta) return;
+    if (e.code === 'KeyP'){ e.stopImmediatePropagation(); if (!e.repeat) apriPannello(); }
+  }, true);
+  // aggiorna: durante il salto niente comandi né urti (la nave è invulnerabile), poi raccolta e attraversamento
+  const aggiornaPrima = aggiorna;
+  aggiorna = function(dt){
+    if (salto){ avanzaSalto(dt); return; }
+    aggiornaPrima(dt);
+    try { raccogli(dt); if (volo) controllaAttraversamento(dt); } catch(e){ console.error(e); }
+  };
+  // vicino a una bocca si rallenta (come vicino a un pianeta): così si riesce a mirare il varco
+  const velPrima = velocitaVolo;
+  velocitaVolo = function(p, corsa, spinta, verso){
+    let v = velPrima(p, corsa, spinta, verso);
+    for (const x of lista) for (const b of boccheDi(x)){
+      if (!boccaQui(b)) continue;
+      const r = livello(x).raggio, d = boccaW(b, _w).distanceTo(p);
+      if (d < r * 400) v = Math.min(v, (corsa ? 300 : 120) + (corsa ? 3 : 1.5) * Math.max(0, d - r * 0.5));
+    }
+    return v;
+  };
+  // disegno: tempi (anche col pannello aperto), bocche in 3D con un passaggio loro, segnalini, transizione
+  const renderPrima = renderizza;
+  let tPrec = performance.now();
+  renderizza = function(){
+    const ora = performance.now(), dt = Math.min(0.1, (ora - tPrec) / 1000); tPrec = ora;
+    let vis = false;
+    try {
+      if (inPartita && (!inPausa || pannelloAperto)) aggiornaTempi(dt);
+      if (pannelloAperto && ora - tPannello > 250){ tPannello = ora; disegnaPannello(); }
+      aggiornaStiva();
+      vis = inPartita && !mappaGalAperta && preparaGrafica(inPausa && !pannelloAperto ? 0 : dt);
+    } catch(e){ console.error(e); }
+    if (!vis){ renderPrima(); }
+    else {
+      const d0 = doppio; doppio = false;
+      renderPrima();
+      doppio = d0;
+      const n = camera.near;
+      camera.near = 0.04; camera.updateProjectionMatrix();
+      camera.layers.set(LAYER); camera.layers.enable(1);
+      renderer.autoClear = false; renderer.shadowMap.autoUpdate = false;
+      const sfondo = scene.background; scene.background = null;
+      renderer.render(scene, camera);
+      scene.background = sfondo;
+      renderer.autoClear = true; renderer.shadowMap.autoUpdate = true;
+      camera.layers.set(0);
+      camera.near = n; camera.updateProjectionMatrix();
+    }
+    try { disegnaSegni(); disegnaTransizione(); } catch(e){ console.error(e); }
+  };
+  // salvataggi: stiva, tecnologia e ogni portale (fase, lavoro, energia, stabilità, bocche, destinazione)
+  function codice(){
+    const pulisci = b => b ? {st: b.st, G: b.G, nomeSt: b.nomeSt, gal: b.gal, off: b.off, q: b.q} : null;
+    return {v: C.versione, stiva: {...stiva}, tec: {galassie: tec.galassie, ricerca: tec.ricerca ? {...tec.ricerca} : null}, prossimoId,
+            lista: lista.map(p => ({id: p.id, nome: p.nome, liv: p.liv, fase: p.fase, lavoro: p.lavoro ? {...p.lavoro} : null, A: pulisci(p.A), B: pulisci(p.B),
+                                    dest: p.dest ? {...p.dest} : null, energia: p.energia, stabilita: p.stabilita, spento: p.spento, salti: p.salti}))};
+  }
+  function daCodice(s){
+    nuovoStato();
+    if (!s || typeof s !== 'object') return;
+    const n = x => (typeof x === 'number' && isFinite(x)) ? x : 0;
+    stiva = {metallo: Math.max(0, n(s.stiva && s.stiva.metallo)), esotica: Math.max(0, n(s.stiva && s.stiva.esotica))};
+    tec = {galassie: !!(s.tec && s.tec.galassie), ricerca: s.tec && s.tec.ricerca && n(s.tec.ricerca.T) > 0 ? {t: n(s.tec.ricerca.t), T: n(s.tec.ricerca.T)} : null};
+    const ok = b => b && typeof b.st === 'string' && Array.isArray(b.off) && b.off.length === 3 && Array.isArray(b.q) && b.q.length === 4 && Array.isArray(b.G);
+    for (const x of (Array.isArray(s.lista) ? s.lista : [])){
+      if (!x || !ok(x.A) || !C.livelli[x.liv]) continue;
+      const p = {id: n(x.id) || prossimoId, nome: String(x.nome || 'Portale'), liv: x.liv, fase: Math.max(0, Math.min(6, Math.floor(n(x.fase)))),
+                 lavoro: x.lavoro && n(x.lavoro.n) >= 1 && n(x.lavoro.n) <= 6 && n(x.lavoro.T) > 0 ? {n: x.lavoro.n, t: n(x.lavoro.t), T: n(x.lavoro.T)} : null,
+                 A: {...x.A}, B: ok(x.B) ? {...x.B} : null, dest: x.dest ? {...x.dest} : null,
+                 energia: Math.max(0, n(x.energia)), stabilita: Math.max(0, Math.min(100, x.stabilita == null ? 100 : n(x.stabilita))), spento: !!x.spento, salti: n(x.salti)};
+      if ((p.fase >= 5 || (p.lavoro && p.lavoro.n === 5)) && !p.B){ p.fase = Math.min(p.fase, 4); if (p.lavoro && p.lavoro.n >= 5) p.lavoro = null; }   // seconda bocca persa: si rifà la fase 5
+      if (p.lavoro && p.lavoro.n !== p.fase + 1) p.lavoro = null;
+      lista.push(p);
+    }
+    prossimoId = Math.max(n(s.prossimoId), ...lista.map(p => p.id + 1), 1);
+  }
+  const statoPrima = statoAttuale, applicaPrima = applicaStato;
+  statoAttuale = function(){ const s = statoPrima(); try { s.portali = codice(); } catch(e){ console.error(e); } return s; };
+  applicaStato = function(s){
+    salto = null; attesa = 0;
+    applicaPrima(s);
+    try { daCodice(s && s.portali); } catch(e){ console.error(e); nuovoStato(); }
+  };
+  // la tabella dei comandi
+  {
+    const info = document.getElementById('info');
+    if (info && !info.innerHTML.includes('P: portali')){
+      const riga = 'P: portali (wormhole): costruisci e ripara<br>X (tieni premuto): raccogli metallo / materia esotica<br>';
+      info.innerHTML = info.innerHTML.includes('H: nascondi') ? info.innerHTML.replace(/(H: nascondi)/, riga + '$1') : info.innerHTML.replace('Esc: menu', riga + 'Esc: menu');
+    }
+  }
+  return {C, lista: () => lista, stiva: () => stiva, tec: () => tec, costruisci, avviaFase, stabilizza, studia, vaiA, apriPannello, chiudiPannello,
+          stato: () => ({salto, attesa, pannelloAperto}), codice, daCodice, aggiornaTempi, boccaW, boccaQ, boccaQui, grafiche, locale};
+})();
+// ==== PORTALI FINE ====
 apriMenu();
 ciclo();
 </script>
