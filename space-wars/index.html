@@ -646,8 +646,8 @@ function aggiornaAria(){
   const sw = posStella(), st = STELLA;
   // la luce della stella: il suo colore (un po' verso il bianco), più debole lontano dal sistema
   if (sistema && st){
-    _aCol.setRGB(st.col[0], st.col[1], st.col[2]).lerp(BIANCO, 0.45);
-    const z = zonaSistema(st), fuori = THREE.MathUtils.smoothstep(pos.distanceTo(sw), z, 3 * z);
+    (multiplaQui() ? _aCol.copy(LUCE.col) : _aCol.setRGB(st.col[0], st.col[1], st.col[2])).lerp(BIANCO, 0.45);   // (25 dic) più stelle: luce mescolata
+    const z = zonaSistema(st), fuori = multiplaQui() ? LUCE.fuori : THREE.MathUtils.smoothstep(pos.distanceTo(sw), z, 3 * z);
     _aS.set(_aCol.r, _aCol.g, _aCol.b).multiplyScalar((1 - 0.85 * fuori) * (st.buco ? 0.4 : 1));
   } else _aS.set(1, 1, 1);
   if (!sistema){
@@ -2198,6 +2198,7 @@ const FAMOSE = (function(){
     ['Menkalinan', 5.9921, 44.9474, 81, 'A', 48, 2.8, ''],
     ['Alioth', 12.9005, 55.9598, 82.6, 'A', 102, 4.1, 'stella del Grande Carro'],
     ['Mizar', 13.3988, 54.9254, 82.9, 'A', 33, 2.4, 'stella del Grande Carro'],
+    ['Alcor', 13.4204, 54.9880, 81.7, 'A', 13.98, 2.0, 'stella del Grande Carro, accanto a Mizar'],
     ['Phecda', 11.8972, 53.6948, 83.2, 'A', 71, 3.0, 'stella del Grande Carro'],
     ['Gacrux', 12.5194, -57.1132, 88.6, 'GR', 820, 84, 'stella della Croce del Sud'],
     ['Algol', 3.1361, 40.9556, 90, 'B', 182, 2.7, ''],
@@ -2297,6 +2298,468 @@ function atmosferaDi(c, rnd){   // colore dell'aria (o null se non c'è)
   if (c.tipo === 'roccioso') return rnd() < 0.3 ? [0.75, 0.8, 0.9] : null;
   return null;
 }
+// ==== STELLE MULTIPLE INIZIO ====
+// ---------- Stelle doppie, triple e multiple (25 dic 2026, Riccardo) ----------
+// In tutte le galassie (Via Lattea compresa) un sistema può avere 1, 2, 3, 4 o 5 stelle. Quante, dagli studi:
+// Offner e altri 2023 (Protostars and Planets VII, tabella 1), Raghavan e altri 2010 (stelle come il Sole),
+// Winters e altri 2019 (nane rosse), Moe e Di Stefano 2017 (stelle grandi, coppie "gemelle"):
+//  - stelle come il Sole (F, G, K): 55% sole, 33% doppie, 8% triple, 3% quadruple, 1% da 5 (scelte con Riccardo);
+//  - nane rosse: più spesso sole (dall'81% delle più piccole al 70% delle più grandi);
+//  - bianche (A) 32% sole, azzurre (B) dal 19% al 7%, giganti blu (O) solo il 4%: quasi sempre in coppia o in gruppo;
+//  - nane bianche 75% sole; giganti e supergiganti: le compagne strette le hanno inghiottite, restano quelle larghe.
+// Distanze: curva a campana sul logaritmo (nane rosse ~10 UA, stelle come il Sole ~50 UA, giganti blu strettissime).
+// Orbite ellittiche vere (equazione di Keplero), inclinate; le coppie strette sono tonde (le maree le arrotondano).
+// Le stelle vere famose sono multiple solo se lo sono davvero (tabella REALI, dati da articoli e cataloghi).
+// I pianeti stanno solo dove l'orbita resta stabile (Holman e Wiegert 1999): attorno a una stella sola se la compagna
+// è lontana, attorno alla coppia se è stretta; le compagne lontane hanno anche pianeti loro (da 3 a 8).
+// compagneDi(st) = le altre stelle del sistema; la stella principale resta quella di sempre, ferma al centro. Ogni compagna:
+// {nome, lettera, tipo, descr, col, lum, raggio (m), massa, padre (0 = la principale, k = st._comp[k-1]), padreS (l'oggetto),
+//  aUA, e, incl, nodo, peri, L0 (gradi), per (giorni), compagna, stella, suaStella}. Nel sistema in cui sei le compagne sono
+// corpi come i pianeti (corpiSistema = [principale, compagne, pianeti e lune]); i pianeti delle compagne hanno padreS e attorno.
+const LETTERE_STELLE = 'BCDEFGHIJKLMNOPQ';
+const MAX_SEP_UA = 15000;   // oltre ~15.000 UA le coppie non durano: le stelle che passano vicino le separano
+const NOMI_MULTIPLO = ['', '', 'doppio', 'triplo', 'quadruplo', 'quintuplo', 'sestuplo', 'settuplo'];
+// che stella "normale" (che brucia idrogeno) è una stella di questa massa (Sole = 1)
+function tipoDaMassa(m){ return m < 0.6 ? TIPO.M : m < 0.9 ? TIPO.K : m < 1.1 ? TIPO.G : m < 1.45 ? TIPO.F : m < 2.8 ? TIPO.A : m < 16 ? TIPO.B : TIPO.O; }
+function interpolaMult(x, xs, ys){
+  if (x <= xs[0]) return ys[0];
+  for (let i = 1; i < xs.length; i++) if (x <= xs[i]) return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
+  return ys[ys.length - 1];
+}
+// probabilità di avere 1, 2, 3, 4 o 5 stelle. MF = frazione di sistemi multipli, THF = con 3 o più stelle (Offner 2023)
+function probStelle(st){
+  const t = st.tipo, m = st.massa || 1;
+  if (t === 'F' || t === 'G' || t === 'K') return [0.55, 0.33, 0.08, 0.03, 0.01];
+  if (t === 'D') return [0.75, 0.23, 0.02, 0, 0];
+  let MF, THF, parti = [0.67, 0.25, 0.08];   // come si dividono le 3+ tra triple, quadruple e da 5
+  if (t === 'M'){ const lm = Math.log10(m); MF = interpolaMult(lm, [-0.96, -0.66, -0.35], [0.19, 0.23, 0.30]); THF = interpolaMult(lm, [-0.96, -0.66, -0.35], [0.022, 0.036, 0.063]); }
+  else if (t === 'A'){ MF = 0.68; THF = 0.25; parti = [0.6, 0.28, 0.12]; }
+  else if (t === 'B'){ MF = interpolaMult(m, [4, 6.5, 12], [0.81, 0.89, 0.93]); THF = interpolaMult(m, [4, 6.5, 12], [0.36, 0.45, 0.57]); parti = [0.55, 0.3, 0.15]; }
+  else if (t === 'O'){ MF = 0.96; THF = 0.68; parti = [0.55, 0.3, 0.15]; }
+  else if (t === 'GR'){ MF = 0.40; THF = 0.08; }
+  else if (t === 'SR'){ MF = 0.30; THF = 0.04; }
+  else if (t === 'SB'){ MF = 0.60; THF = 0.25; parti = [0.55, 0.3, 0.15]; }
+  else return [1, 0, 0, 0, 0];
+  return [1 - MF, MF - THF, THF * parti[0], THF * parti[1], THF * parti[2]];
+}
+// distanza tra le stelle: log10 della distanza in UA, media e larghezza della campana, per tipo
+function sepTipo(t, m){
+  if (t === 'M'){ const x = Math.min(1, Math.max(0, (m - 0.1) / 0.35)); return [0.75 + 0.3 * x, 0.85 + 0.35 * x]; }
+  return {K: [1.7, 1.5], G: [1.7, 1.5], F: [1.7, 1.5], A: [1.6, 1.5], B: [1.0, 1.6], O: [0.3, 1.5], GR: [2.2, 1.2], SR: [2.8, 0.8], SB: [1.8, 1.4], D: [2.0, 1.3]}[t] || [1.7, 1.5];
+}
+function campana(rnd){ return Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd()); }
+// quanto è allungata l'orbita: strette tonde (maree), larghe in media e ~0,5 (Raghavan 2010, Moe e Di Stefano 2017)
+function eccentricitaDi(a, rnd){ return a < 0.05 ? 0 : a < 0.3 ? 0.25 * rnd() : a < 3 ? 0.5 * Math.sqrt(rnd()) : 0.8 * Math.sqrt(rnd()); }
+// luce, grandezza e colore di una stella di quel tipo e di quella massa (come le stelle delle celle)
+function datiCompagna(T, m, seme, rnd){
+  const lim = x => Math.min(1, Math.max(0, x));
+  const f = T.t === 'D' ? rnd() : lim((m - T.m[0]) / (T.m[1] - T.m[0]));
+  const fr = T.t === 'D' ? 1 - lim((m - 0.5) / 0.5) : f;   // nane bianche: più pesanti = più piccole
+  return {tipo: T.t, descr: T.descr, col: T.col, massa: m, lum: T.lum[0] * Math.pow(T.lum[1] / T.lum[0], f),
+          raggio: (T.rs[0] + (T.rs[1] - T.rs[0]) * fr) * RAGGIO_SOLE * (0.88 + 0.24 * (hashStr(seme + '/r') % 1000003) / 1000003)};
+}
+function raggioDiverso(r, usati){   // ogni stella del sistema grande diversa dalle altre (almeno il 4%), come i pianeti
+  for (let m = 0; m < 300; m++){
+    const x = r * (1 + 0.045 * (m % 2 ? -1 : 1) * Math.ceil(m / 2));
+    if (x > 0 && !usati.some(u => Math.abs(x / u - 1) < 0.04)){ usati.push(x); return x; }
+  }
+  usati.push(r); return r;
+}
+// (Holman e Wiegert 1999) fin dove resta stabile un pianeta attorno a una stella sola: frazione della distanza della compagna.
+// mu = massa di chi disturba / massa totale, e = eccentricità della compagna
+function limiteS(mu, e){
+  mu = Math.min(0.9, Math.max(0.1, mu)); e = Math.min(0.8, Math.max(0, e));
+  return Math.max(0.02, 0.464 - 0.380 * mu - 0.631 * e + 0.586 * mu * e + 0.150 * e * e - 0.198 * mu * e * e);
+}
+// da dove resta stabile un pianeta che gira attorno a tutta la coppia (in distanze della coppia)
+function limiteP(mu, e){
+  mu = Math.min(0.5, Math.max(0.1, mu)); e = Math.min(0.7, Math.max(0, e));
+  return 1.60 + 5.10 * e - 2.22 * e * e + 4.12 * mu - 4.27 * e * mu - 5.09 * mu * mu + 4.61 * e * e * mu * mu;
+}
+// massa (Sole = 1) di una compagna più tutte quelle che le girano attorno
+function massaGruppo(lista, k){   // k = indice in lista (0 = la prima compagna)
+  let s = lista[k].massa;
+  for (let i = 0; i < lista.length; i++) if (lista[i].padre === k + 1) s += massaGruppo(lista, i);
+  return s;
+}
+// la massa che "tira" l'orbita della compagna c: la sua stella con tutte quelle più vicine a lei, più c con le sue
+function massaOrbita(lista, c, M0){
+  const k = lista.indexOf(c), p = c.padre || 0;
+  let m = (p ? lista[p - 1].massa : M0) + massaGruppo(lista, k);
+  for (let i = 0; i < lista.length; i++){ const x = lista[i]; if (x !== c && (x.padre || 0) === p && x.aUA && c.aUA && x.aUA < c.aUA) m += massaGruppo(lista, i); }
+  return m;
+}
+
+// --- le stelle vere famose che sono davvero multiple ---
+// [nome o lettera, tipo, luminosità, raggio (Sole = 1), massa, padre (0 = la principale, k = la k-esima di questa lista),
+//  distanza (UA; 0 = dal periodo), eccentricità, periodo (giorni; 0 = dalla distanza), inclinazione (gradi), descrizione, colore,
+//  anno del periastro (quando sono più vicine: così la distanza tra le due stelle è quella vera di oggi)]
+// (0 per luminosità o raggio = dal tipo e dalla massa). massa = massa vera della stella principale.
+// Fonti: Wikipedia e gli articoli che cita (Pourbaix 2002/2016 Alfa Centauri; Bond 2017 Sirio; Torres 2015 Capella;
+// Tokovinin e Torres per Castore; Baron 2012 Algol; Herbison-Evans 1971 e Tkachenko 2016 Spica; Evans 2018 Polare;
+// Chesneau 2014 Rigel; Hummel 2013 Alnitak; Gies 2020 Regolo...). Proxima Centauri e Alcor sono stelle a parte del gioco.
+const REALI = {
+  'Alfa Centauri': {massa: 1.0788, lontane: 'Proxima Centauri, la terza stella del sistema, gira a 13.000 UA: è una stella a parte', comp: [
+    ['B', 'K', 0.5, 0.8591, 0.9092, 0, 23.3, 0.5179, 29187, 79.2, 'nana arancione', null, 1955.6]]},
+  'Sirio': {massa: 2.063, comp: [
+    ['B', 'D', 0.056, 0.0084, 1.018, 0, 19.8, 0.5914, 18310, 136.3, 'nana bianca', null, 1994.57]]},
+  'Procione': {massa: 1.499, comp: [
+    ['B', 'D', 0.00049, 0.01234, 0.592, 0, 15.0, 0.407, 14917, 31.1, 'nana bianca', null, 1967.97]]},
+  'Capella': {massa: 2.5687, tipoA: 'gigante gialla', descrA: 'gigante gialla', colA: [1, 0.84, 0.62], comp: [
+    ['Ab', 'GR', 72.7, 8.83, 2.4828, 0, 0, 0.0, 104.02, 137.2, 'gigante gialla', [1, 0.9, 0.7]],
+    ['H', 'M', 0.05, 0.54, 0.57, 0, 10000, 0.3, 0, 60, 'nana rossa'],
+    ['L', 'M', 0, 0, 0.53, 2, 40, 0.75, 0, 35, 'nana rossa']]},
+  'Castore': {massa: 2.371, comp: [
+    ['Ab', 'M', 0, 0, 0.386, 0, 0, 0.488, 9.2127, 0, 'nana rossa'],
+    ['Ba', 'A', 0, 1.648, 1.789, 0, 101, 0.338, 167686, 115, 'stella bianca'],
+    ['Bb', 'M', 0, 0, 0.3865, 2, 0, 0, 2.93, 0, 'nana rossa'],
+    ['Ca', 'M', 0.0366, 0.62, 0.5992, 0, 1100, 0.3, 0, 30, 'nana rossa'],
+    ['Cb', 'M', 0.0366, 0.6, 0.5992, 4, 0, 0, 0.8143, 86, 'nana rossa']]},
+  'Mizar': {massa: 2.22, lontane: 'Alcor, la stella vicina che si vede a occhio nudo, è a 74.000 UA: è una stella a parte', comp: [
+    ['Ab', 'A', 33.3, 2.4, 2.24, 0, 0, 0.53, 20.5386, 60.5, 'stella bianca'],
+    ['Ba', 'A', 13.7, 1.8, 1.85, 0, 380, 0.3, 0, 40, 'stella bianca'],
+    ['Bb', 'M', 0, 0, 0.25, 2, 0, 0.2, 175.57, 0, 'nana rossa']]},
+  'Alcor': {massa: 1.842, lontane: 'Mizar, con le sue 4 stelle, è a 74.000 UA: è una stella a parte', comp: [
+    ['B', 'M', 0, 0, 0.25, 0, 28, 0.3, 0, 45, 'nana rossa']]},
+  'Algol': {massa: 3.17, comp: [
+    ['B', 'K', 6.92, 3.48, 0.70, 0, 0, 0, 2.867, 98.6, 'subgigante arancione'],
+    ['C', 'A', 10, 1.73, 1.76, 0, 2.69, 0.227, 680.1, 83.7, 'stella bianca']]},
+  'Spica': {massa: 11.43, comp: [
+    ['B', 'B', 1500, 3.74, 7.21, 0, 0, 0.067, 4.0145, 66, 'stella azzurra']]},
+  'Antares': {massa: 12, comp: [
+    ['B', 'B', 2750, 5.2, 7.2, 0, 529, 0.2, 0, 88, 'stella azzurra']]},
+  'Stella Polare': {massa: 5.13, tipoA: 'supergigante gialla', comp: [
+    ['Ab', 'F', 3, 1.04, 1.316, 0, 0, 0.6354, 10744, 146.2, 'nana bianco-gialla'],
+    ['B', 'F', 3.9, 1.38, 1.39, 0, 2400, 0.3, 0, 50, 'stella bianco-gialla']]},
+  'Rigel': {massa: 21, comp: [
+    ['Ba', 'B', 0, 0, 3.84, 0, 2200, 0.2, 0, 30, 'stella azzurra'],
+    ['Bb', 'B', 0, 0, 2.94, 1, 0, 0.1, 9.86, 0, 'stella azzurra'],
+    ['C', 'B', 0, 0, 3.84, 1, 0, 0.3, 23011, 60, 'stella azzurra']]},
+  'Alnitak': {massa: 33, tipoA: 'supergigante blu', comp: [
+    ['Ab', 'B', 32000, 7.3, 14, 0, 0, 0.338, 2687.3, 0, 'stella azzurra'],
+    ['B', 'B', 0, 0, 16.7, 0, 1056, 0.07, 0, 60, 'gigante azzurra']]},
+  'Regolo': {massa: 4.15, comp: [
+    ['Ab', 'D', 0.1, 0.061, 0.31, 0, 0, 0, 40.102, 0, 'nana bianca'],
+    ['B', 'K', 0.322, 0.778, 0.794, 0, 5000, 0.2, 0, 45, 'nana arancione'],
+    ['C', 'M', 0.0206, 0.332, 0.315, 2, 60, 0.3, 0, 30, 'nana rossa']]},
+  'Acrux': {massa: 17.8, comp: [
+    ['Ab', 'B', 0, 0, 6, 0, 0, 0.46, 75.78, 0, 'stella azzurra'],
+    ['B', 'B', 0, 0, 15.5, 0, 430, 0.3, 0, 50, 'stella azzurra']]},
+  'Mimosa': {massa: 16, comp: [
+    ['B', 'B', 0, 0, 10, 0, 0, 0.38, 1828, 0, 'stella azzurra']]},
+  'Hadar': {massa: 12, comp: [
+    ['Ab', 'B', 0, 0, 10.6, 0, 0, 0.825, 357, 0, 'stella azzurra']]},
+  'Shaula': {massa: 14.5, comp: [
+    ['Ab', 'A', 0, 0, 1.8, 0, 0, 0, 5.952, 0, 'stella bianca giovane'],
+    ['B', 'B', 0, 0, 8.1, 0, 0, 0.12, 1052.8, 0, 'stella azzurra']]},
+  'Dschubba': {massa: 13, comp: [
+    ['B', 'B', 0, 0, 8.5, 0, 0, 0.94, 3945, 0, 'stella azzurra']]},
+  'Achernar': {massa: 6.7, comp: [
+    ['B', 'A', 0, 0, 2.0, 0, 0, 0.3, 2557, 0, 'stella bianca']]},
+  'Dubhe': {massa: 4.25, tipoA: 'gigante arancione', comp: [
+    ['B', 'F', 0, 0, 1.6, 0, 23, 0.44, 0, 0, 'stella bianco-gialla']]},
+  'Menkalinan': {massa: 2.39, comp: [
+    ['Ab', 'A', 0, 0, 2.33, 0, 0, 0, 3.96, 76.7, 'stella bianca']]},
+  'Mintaka': {massa: 24, comp: [
+    ['Ab', 'B', 0, 0, 8.4, 0, 0, 0.08, 5.732, 0, 'stella azzurra'],
+    ['B', 'B', 0, 0, 22.5, 0, 0, 0.3, 126377, 0, 'gigante azzurra']]}
+};
+for (const s of FAMOSE){   // la massa vera delle stelle principali (e, dove serve, il tipo e il colore veri: prima "Capella" era la coppia)
+  const d = REALI[s.nome]; if (!d) continue;
+  if (d.massa) s.massa = d.massa;
+  if (d.tipoA) s.tipoA = d.tipoA;
+  if (d.descrA) s.descr = d.descrA;
+  if (d.colA) s.col = d.colA;
+}
+
+function compagneVere(st, d){
+  const rnd = generatore(hashStr(st.id + '/stelle') + 7); rnd();
+  const lista = [], usati = [st.raggio / R];
+  for (const [l, t, lum, rs, m, padre, a, e, per, incl, descr, col, peri0] of d.comp){
+    const T = TIPO[t], base = datiCompagna(T, m, st.id + '/' + l, rnd);
+    const c = {nome: l.length > 2 ? l : st.nome + ' ' + l, lettera: l, tipo: t, descr: descr || T.descr, col: col || T.col,
+               lum: lum || base.lum, raggio: rs ? rs * RAGGIO_SOLE : base.raggio, massa: m, padre, aUA: a || 0, e, per: per || 0,
+               incl: incl || 0, nodo: rnd() * 360, peri: rnd() * 360, L0: rnd() * 360, vera: true};
+    if (peri0 && per) c.L0 = (((2000 - peri0) * 365.25 / per * 360) % 360 + 360) % 360;   // il punto dell'orbita in cui sono davvero
+    c.raggio = raggioDiverso(c.raggio / R, usati) * R;
+    lista.push(c);
+  }
+  return lista;
+}
+// le compagne di una stella qualsiasi, generate dal suo codice (sempre uguali)
+function generaCompagne(st){
+  const rnd = generatore(hashStr(st.id + '/stelle') + 7); rnd();
+  const P = probStelle(st), u = rnd();
+  let N = 1;
+  for (let k = 0, s = 0; k < 5; k++){ s += P[k]; if (u < s){ N = k + 1; break; } }
+  if (N === 1) return [];
+  // la forma: per ogni orbita attorno alla principale (dalla più stretta) 1 = una stella, 2 = una coppia stretta
+  const FORME = {2: [[1]], 3: [[1, 1], [1, 1], [2]], 4: [[1, 2], [1, 1, 1], [2, 1]], 5: [[1, 2, 1], [1, 1, 2], [2, 2], [1, 1, 1, 1]]};
+  const forme = FORME[N], forma = forme[Math.floor(rnd() * forme.length)];
+  const M0 = st.massa || 1, sep = sepTipo(st.tipo, M0), usati = [st.raggio / R], lista = [];
+  let nFatte = 0;
+  const nuova = (mPadre) => {   // massa: rapporto uniforme tra 0,1 e 1, con il 10% di "gemelle"; il 6% sono nane bianche
+    const q = rnd() < 0.1 ? 0.95 + 0.05 * rnd() : 0.1 + 0.9 * rnd();
+    let m = Math.max(0.08, q * mPadre), T = tipoDaMassa(m);
+    if (M0 < 8 && rnd() < (st.tipo === 'D' ? 0.25 : 0.06)){ T = TIPO.D; m = 0.5 + 0.5 * rnd(); }
+    const d = datiCompagna(T, m, st.id + '/' + (nFatte++), rnd);   // la lettera (B, C, D...) la mette risolviCompagne
+    d.raggio = raggioDiverso(d.raggio / R, usati) * R;
+    d.nodo = rnd() * 360; d.peri = rnd() * 360; d.L0 = rnd() * 360;
+    return d;
+  };
+  const livelli = forma.map(() => Math.pow(10, sep[0] + sep[1] * campana(rnd))).sort((x, y) => x - y);
+  let apo = 0;   // fin dove arrivano (UA) le stelle più vicine alla principale
+  const rA = st.raggio / UA;
+  for (let k = 0; k < forma.length; k++){
+    const c = nuova(M0), cb = forma[k] === 2 ? nuova(c.massa) : null;
+    let ai = 0, ei = 0;
+    if (cb){   // la coppia stretta: abbastanza larga da non toccarsi
+      const sb = sepTipo(c.tipo, c.massa), rr = (c.raggio + cb.raggio) / UA;
+      ai = Math.min(Math.pow(10, sb[0] + sb[1] * campana(rnd)), 30);
+      ei = eccentricitaDi(ai, rnd);
+      ai = Math.max(ai, 3 * rr, 2.5 * rr / (1 - ei), 0.01);
+    }
+    let a = livelli[k], e = eccentricitaDi(a, rnd);
+    const rr = rA + c.raggio / UA, serve = (ee) => Math.max(3 * rr, 2.5 * rr / (1 - ee), 3.5 * apo / (1 - ee), cb ? 3.5 * ai * (1 + ei) / (1 - ee) : 0, 0.01);
+    if (a < serve(e)){ e = Math.min(e, 0.3); a = Math.max(a, serve(e) * (1 + 0.5 * rnd())); }
+    if (a > MAX_SEP_UA) a = Math.max(MAX_SEP_UA * (0.6 + 0.4 * rnd()), serve(e));
+    c.padre = 0; c.aUA = a; c.e = e;
+    c.incl = a < 2 ? rnd() * 6 : Math.acos(1 - 2 * rnd()) / GRADI;   // coppie strette nel piano dei pianeti, larghe in ogni direzione
+    lista.push(c);
+    if (cb){ cb.padre = lista.length; cb.aUA = ai; cb.e = ei; cb.incl = ai < 2 ? rnd() * 6 : Math.acos(1 - 2 * rnd()) / GRADI; lista.push(cb); }
+    apo = a * (1 + e) + (cb ? ai * (1 + ei) : 0);
+  }
+  return lista;
+}
+// completa i dati delle compagne (anche quelle scritte a mano, come il sistema da 10 stelle): padre, periodo, corpo
+function risolviCompagne(st, lista){
+  for (let i = 0; i < lista.length; i++){
+    const c = lista[i], T = TIPO[c.tipo] || TIPO.G;
+    c.padre = c.padre || 0; c.padreS = c.padre ? lista[c.padre - 1] : null;
+    c.suaStella = st; c.compagna = true; c.stella = true;
+    if (!c.lettera) c.lettera = LETTERE_STELLE[i] || String(i + 2);
+    if (!c.nome) c.nome = st.nome + ' ' + c.lettera;
+    if (!c.id) c.id = st.id + '/' + c.lettera;
+    if (!c.col) c.col = T.col;
+    if (!c.descr) c.descr = T.descr;
+    if (!c.massa) c.massa = T.m ? (T.m[0] + T.m[1]) / 2 : 1;
+    if (!c.lum) c.lum = T.lum ? Math.sqrt(T.lum[0] * T.lum[1]) : 1;
+    if (!c.raggio) c.raggio = (T.rs ? (T.rs[0] + T.rs[1]) / 2 : 1) * RAGGIO_SOLE;
+    c.e = Math.min(0.97, Math.max(0, c.e || 0));
+    for (const k of ['incl', 'nodo', 'peri', 'L0']) if (!isFinite(c[k])) c[k] = 0;
+  }
+  for (const c of lista){   // distanza o periodo che mancano: terza legge di Keplero
+    if (!c.aUA && c.per) c.aUA = Math.cbrt(Math.pow(c.per / 365.25, 2) * massaOrbita(lista, c, st.massa || 1));
+    if (!c.aUA) c.aUA = 10;
+  }
+  for (const c of lista){
+    if (!c.per) c.per = 365.25 * Math.sqrt(Math.pow(c.aUA, 3) / massaOrbita(lista, c, st.massa || 1));
+    c.dist = c.aUA * UA; c.r = c.raggio / R;
+    c.qOrb = null;
+  }
+  return lista;
+}
+function compagneDi(st){
+  if (!st) return [];
+  if (st._compOk) return st._comp;
+  if (!st._comp){
+    if (st.sole || st.buco || !st.G || st.compagna) st._comp = [];
+    else if (st.famosa) st._comp = REALI[st.nome] ? compagneVere(st, REALI[st.nome]) : [];
+    else st._comp = generaCompagne(st);
+  }
+  risolviCompagne(st, st._comp);
+  st._compOk = true;
+  return st._comp;
+}
+function stelleNelSistema(st){ return 1 + compagneDi(st).length; }
+function nomeSistema(st){   // "Sistema di X", "Sistema doppio di X", "Sistema triplo di X"...
+  const n = stelleNelSistema(st);
+  return n === 1 ? 'Sistema di ' + st.nome : NOMI_MULTIPLO[n] ? `Sistema ${NOMI_MULTIPLO[n]} di ${st.nome}` : `Sistema di ${st.nome} (${n} stelle)`;
+}
+function ospiteDi(c){ return c ? (c.compagna ? c : c.padreS || (c.padreC && c.padreC.padreS) || null) : null; }   // la stella attorno a cui gira (null = la principale)
+
+// --- orbite delle compagne: ellissi vere (equazione di Keplero), nel loro piano inclinato ---
+const _eulOrb = new THREE.Euler();
+function qOrbDi(c){ return c.qOrb || (c.qOrb = new THREE.Quaternion().setFromEuler(_eulOrb.set((c.incl || 0) * GRADI, (c.nodo || 0) * GRADI, 0, 'YXZ'))); }
+function puntoEllisse(c, E, out){   // dato l'angolo E (anomalia eccentrica) il punto dell'orbita, nel piano dell'orbita
+  const e = c.e || 0, x = Math.cos(E) - e, y = Math.sqrt(1 - e * e) * Math.sin(E);
+  const r = c.dist * Math.hypot(x, y), f = Math.atan2(y, x) + (c.peri || 0) * GRADI;
+  return out.set(Math.sin(f) * r, 0, Math.cos(f) * r);
+}
+function relCompagna(c, t, out){   // dove sta la compagna rispetto alla sua stella (assi della galassia, metri)
+  const e = c.e || 0, M = ((((c.L0 + 360 * t / c.per) % 360) + 360) % 360) * GRADI;
+  let E = e < 0.8 ? M : Math.PI;
+  for (let i = 0; i < 30; i++){ const d = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E)); E -= d; if (Math.abs(d) < 1e-12) break; }
+  return puntoEllisse(c, E, out).applyQuaternion(qOrbDi(c));
+}
+// dove sta un corpo di un sistema rispetto alla stella principale (assi della galassia, metri): compagne, pianeti, lune
+const _oc = new THREE.Vector3();
+function offsetCorpo(o, t, out){
+  out.set(0, 0, 0);
+  for (let c = o, n = 0; c && n < 16; n++){
+    if (c.compagna){ out.add(relCompagna(c, t, _oc)); c = c.padreS; }
+    else if (c.suaStella && c.per){ out.add(relOrbita(c, t, _oc)); c = c.padreC || c.padreS || null; }
+    else break;   // la stella principale
+  }
+  return out;
+}
+function apoastroUA(c){ let a = 0; for (let x = c, n = 0; x && n < 16; n++, x = x.padreS) a += x.aUA * (1 + (x.e || 0)); return a; }   // il punto più lontano dalla principale
+
+// --- pianeti nei sistemi con più stelle: dove restano stabili (Holman e Wiegert 1999) ---
+// h = la stella attorno a cui girano (null = la principale): le compagne strette dentro (pianeti attorno alla coppia), il limite
+// fuori dalla compagna più vicina e, per una compagna, dalla stella attorno a cui gira lei. Restituisce {aMin, aMax, lum, massa}
+function limitiPianeti(st, h){
+  const lista = compagneDi(st), figli = lista.filter(c => c.padreS === h).sort((x, y) => x.aUA - y.aUA);
+  const io = h || st, kIo = h ? lista.indexOf(h) : -1;
+  const fondo = Math.max(6 * io.raggio / UA, 0.02);
+  let aMin = fondo, aMax = 300, lum = io.lum, massa = io.massa;
+  const gruppo = c => massaGruppo(lista, lista.indexOf(c));
+  for (let i = 0; i < figli.length; i++){
+    const c = figli[i], mc = gruppo(c), e = c.e || 0;
+    const muP = mc / (massa + mc), pMin = limiteP(Math.min(muP, 1 - muP), e) * c.aUA * (1 + 0.15 * e);
+    const prossima = figli[i + 1], fuori = prossima ? limiteS(gruppo(prossima) / (massa + mc + gruppo(prossima)), prossima.e || 0) * prossima.aUA : 300;
+    const sMax = limiteS(mc / (massa + mc), e) * c.aUA;
+    // conviene girare attorno alla coppia (spazio da pMin a fuori) o attorno alla stella sola (da aMin a sMax)?
+    if (Math.log(Math.min(fuori, aMax) / pMin) > Math.log(Math.min(sMax, aMax) / aMin)){
+      aMin = Math.max(aMin, pMin); massa += mc; lum += c.lum + lista.filter(x => x.padreS === c).reduce((s, x) => s + x.lum, 0);
+    } else { aMax = Math.min(aMax, sMax); break; }
+  }
+  if (h){   // una compagna: la stella attorno a cui gira la disturba (con tutto quello che le sta più vicino)
+    const mp = massaOrbita(lista, h, st.massa || 1) - gruppo(h);
+    aMax = Math.min(aMax, limiteS(mp / (mp + gruppo(h)), h.e || 0) * h.aUA);
+  }
+  return {aMin, aMax, lum, massa, fondo, h};
+}
+// pianeti delle compagne lontane: generati come quelli di una stella, con i loro limiti; poi diventano corpi del sistema
+function pianetiCompagne(st, lista, usate){
+  for (const h of compagneDi(st)){
+    const lim = limitiPianeti(st, h);
+    if (lim.aMax < 3 * lim.aMin) continue;   // troppo vicina a un'altra stella: niente pianeti stabili
+    const finta = {id: st.id + '/' + h.lettera, nome: h.nome, tipo: h.tipo, lum: h.lum, raggio: h.raggio, massa: h.massa, G: st.G, _comp: [], _compOk: true};
+    lim.n = 3 + Math.floor(((hashStr(finta.id + '/n') % 1000) / 1000) * 6);   // da 3 a 8 pianeti
+    lim.usate = usate; finta._lim = lim;
+    const k = compagneDi(st).indexOf(h) + 1;
+    for (const c of pianetiDi(finta)){
+      c.suaStella = st;
+      if (!c.padreC){ c.padreS = h; c.attorno = k; }
+      lista.push(c);
+      if (!c.padreC) st.nPianeti++;
+    }
+  }
+}
+
+// --- la luce nei sistemi con più stelle ---
+// Ogni stella ha il suo bagliore (grande quanto la sua luce rispetto alla più forte); i pianeti sono illuminati dalla media
+// delle stelle pesata con la luce che arriva dove sei tu (al quadrato: conta quasi solo la più forte, senza scatti).
+const _pLuce = new THREE.Vector3(), _vLuce = new THREE.Vector3(), _colMista = new THREE.Color();
+const LUCE = {fuori: 0, col: new THREE.Color(1, 1, 1), max: 1};
+function multiplaQui(){ return corpiSistema.length > 1 && !!corpiSistema[1].compagna; }
+// quanto dista da te la stella più vicina del sistema in cui sei (la principale o una compagna)
+function distStellaQui(){
+  let d = Infinity;
+  for (const c of corpiSistema){ if (!c.stella) break; const x = pos.distanceTo(c.w); if (x < d) d = x; }
+  return d;
+}
+function lumCorpo(c){ return c.eStella ? c.eStella.lum : c.lum; }
+function zonaLuce(c, st){   // fin dove arriva la luce "piena" di una stella del sistema: oltre i suoi pianeti, almeno 100 UA
+  if (c._zonaL) return c._zonaL;
+  const io = c.eStella ? null : c;
+  let a = 0; for (const p of pianetiDi(st)) if (!p.padreC && (p.padreS || null) === io) a = Math.max(a, p.aUA);
+  return c._zonaL = Math.max(100, 1.5 * a) * UA;
+}
+function centroLuce(p, out){   // dove "sta" la luce delle stelle per chi è nel punto p
+  const w0 = corpiSistema[0].w, st = STELLA;
+  let sw = 0, fu = 0, fMax = 0;
+  out.set(0, 0, 0); _colMista.setRGB(0, 0, 0);
+  for (const c of corpiSistema){
+    if (!c.stella) break;   // le stelle sono le prime della lista
+    const d2 = Math.max(p.distanceToSquared(c.w), 4 * c.raggio * c.raggio), f = lumCorpo(c) / d2, w = f * f;
+    if (f > fMax) fMax = f;
+    const z = zonaLuce(c, st), col = c.eStella ? st.col : c.col;
+    out.addScaledVector(_vLuce.copy(c.w).sub(w0), w); sw += w;
+    fu += w * THREE.MathUtils.smoothstep(Math.sqrt(d2), z, 3 * z);
+    _colMista.r += w * col[0]; _colMista.g += w * col[1]; _colMista.b += w * col[2];
+  }
+  if (!(sw > 0)) return out.copy(w0);
+  LUCE.fuori = fu / sw; LUCE.max = fMax; LUCE.col.setRGB(_colMista.r / sw, _colMista.g / sw, _colMista.b / sw);
+  return out.divideScalar(sw).add(w0);
+}
+// i bagliori delle compagne (sprite come quello della stella principale, uno per compagna)
+const baglioriCompagne = [];
+function baglioreCompagna(i){
+  while (baglioriCompagne.length <= i){
+    const s = new THREE.Sprite(bagliore.material.clone());
+    s.renderOrder = -1; s.visible = false; scene.add(s); baglioriCompagne.push(s);
+  }
+  return baglioriCompagne[i];
+}
+function nascondiBaglioriCompagne(){ for (const s of baglioriCompagne) s.visible = false; }
+// la principale e le compagne viste da qui: bagliore di ognuna (le compagne più deboli più piccole)
+function baglioriSistema(st, distCielo){
+  let n = 0;
+  const pC = camera.position;
+  let fMax = 0;
+  for (const c of corpiSistema){ if (!c.stella) break; const f = lumCorpo(c) / Math.max(pC.distanceToSquared(c.w), 4 * c.raggio * c.raggio); if (f > fMax) fMax = f; }
+  for (const c of corpiSistema){
+    if (!c.stella) break;
+    if (!c.compagna) continue;
+    const s = baglioreCompagna(n++), dc = Math.max(1, pC.distanceTo(c.w)), z = zonaLuce(c, st);
+    const f = lumCorpo(c) / Math.max(dc * dc, 4 * c.raggio * c.raggio), fu = THREE.MathUtils.smoothstep(dc, z, 3 * z);
+    const k = Math.max(0.17 * (1 - fu) * Math.pow(f / fMax, 0.3), 9 * c.raggio / dc);
+    s.position.copy(c.w).sub(pC).multiplyScalar(distCielo / dc).add(pC);
+    s.scale.setScalar(distCielo * k);
+    s.material.color.setRGB(c.col[0], c.col[1], c.col[2]).multiplyScalar(c.col[1] < 0.75 ? 0.55 : 1);
+    s.visible = k > 0.002;
+  }
+  for (let i = n; i < baglioriCompagne.length; i++) baglioriCompagne[i].visible = false;
+  // quanto è grande il bagliore della principale rispetto alla stella più forte (1 se è lei)
+  const c0 = corpiSistema[0];
+  return Math.pow(lumCorpo(c0) / Math.max(pC.distanceToSquared(c0.w), 4 * c0.raggio * c0.raggio) / fMax, 0.3);
+}
+function magStella(w, lum){   // magnitudine di una stella vista da qui (il Sole da 1 UA: -26,74)
+  const d = camera.position.distanceTo(w) / UA;
+  return -26.74 - 2.5 * Math.log10(Math.max(1e-30, lum / (d * d)));
+}
+
+// --- le compagne come corpi del sistema in cui sei ---
+function creaCompagna(c){
+  c.w = new THREE.Vector3(); c.wPrev = new THREE.Vector3(); c.q = new THREE.Quaternion();
+  c.zona = 50 * c.raggio; c.atterrabile = false; c.attivo = true; c.lodMax = undefined;
+  c.gravita = 274 * c.massa / Math.pow(c.raggio / RAGGIO_SOLE, 2);
+  c.mesh = new THREE.Mesh(sfera(192), materialeStella(new THREE.Color(c.col[0], c.col[1], c.col[2]).multiplyScalar(c.col[1] < 0.75 ? 0.75 : 0.95), hashStr(c.id)));
+  c.mesh.scale.setScalar(c.raggio);
+  gruppoSistema.add(c.mesh);
+  const n = 256, pa = new Float32Array(n * 3), v = new THREE.Vector3();   // l'orbita: un'ellisse attorno alla sua stella
+  for (let k = 0; k < n; k++){ puntoEllisse(c, k / n * 2 * Math.PI, v); pa[k*3] = v.x; pa[k*3+1] = v.y; pa[k*3+2] = v.z; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pa, 3));
+  c.orbita = new THREE.LineLoop(g, new THREE.LineBasicMaterial({color: 0xffc070, transparent: true, opacity: 0.45, depthWrite: false}));
+  c.orbita.frustumCulled = false;
+  gruppoSistema.add(c.orbita);
+}
+function baseOrbita(c, stc){ return c.padreC ? c.padreC.w : c.padreS ? c.padreS.w : stc.w; }
+// la stella che illumina un corpo del sistema in cui sei (pianeti delle compagne: la loro stella)
+function luceDi(c){
+  const h = ospiteDi(c);
+  if (h && h.w && h !== c) return h.w;
+  return corpiSistema.length ? corpiSistema[0].w : mondoDaG(sistema.G, _vLuce);
+}
+function centroSistema(){ return !sistema ? SOLE.w : corpiSistema.length ? corpiSistema[0].w : mondoDaG(sistema.G, _pSt); }
+// fin dove arriva tutto il sistema (UA): pianeti, compagne e pianeti delle compagne
+function estensioneUA(st){
+  let a = 0;
+  for (const p of pianetiDi(st)) if (!p.padreC) a = Math.max(a, p.padreS ? apoastroUA(p.padreS) + p.aUA : p.aUA);
+  for (const c of compagneDi(st)) a = Math.max(a, apoastroUA(c));
+  return a;
+}
+function estensioneStelleUA(st){ let a = 0; for (const c of compagneDi(st)) a = Math.max(a, apoastroUA(c)); return a; }   // fin dove arrivano le compagne
+// "nana gialla + 2 nane rosse" (tipi delle stelle del sistema, la principale per prima)
+function plurale(t){ return t.split(' ').map(w => /ca$/.test(w) ? w.slice(0, -1) + 'he' : /ga$/.test(w) ? w.slice(0, -1) + 'he' : /a$/.test(w) ? w.slice(0, -1) + 'e' : /e$/.test(w) ? w.slice(0, -1) + 'i' : w).join(' '); }
+function tipiStelle(st){
+  const conta = new Map(), base = d => String(d || 'stella').split(',')[0].trim();
+  for (const d of [base(st.tipoA || TIPO[st.tipo] && TIPO[st.tipo].descr || st.descr), ...compagneDi(st).map(c => base(c.descr))]) conta.set(d, (conta.get(d) || 0) + 1);
+  return [...conta].map(([d, n]) => n === 1 ? d : n + ' ' + plurale(d)).join(' + ');
+}
+// ==== STELLE MULTIPLE FINE ====
 // pianeti (e le loro lune subito dopo) di una stella: nome, tipo, r (raggi della Terra), raggio (m), col, stile,
 // aUA (distanza dalla stella), per (giorni per un giro), L0 (gradi), giro (giorni per girare su sé stesso), tilt,
 // massaT (Terra = 1), gravita (m/s²), atterrabile, atmosfera, suaStella; le lune hanno padreN/padreC, aR (raggi del pianeta)
@@ -2324,9 +2787,24 @@ function pianetiDi(st){
   else if (st.tipo === 'A' || st.tipo === 'GR') n = 6 + Math.floor(rnd() * 7);
   else n = 6 + Math.floor(rnd() * 7);
   let a = Math.min(30, Math.max((0.25 + rnd() * 0.3) * Math.sqrt(st.lum), 6 * st.raggio / UA, 0.02));   // distanza dalla stella (UA)
-  const usate = [st.raggio / R];   // grandezze già prese nel sistema (la stella compresa)
-  for (let k = 0; k < n && (a < 150 || k < 6); k++){
-    const temp = 278 * Math.pow(st.lum, 0.25) / Math.sqrt(a) * (car ? car.caldo : 1);   // temperatura (kelvin) circa
+  // (25 dic) più stelle: i pianeti solo dove l'orbita resta stabile, scaldati dalla coppia se girano attorno a lei;
+  // se lo spazio è poco i pianeti stanno più vicini tra loro (fino a 1,14 volte la distanza del precedente)
+  const lim = st._lim || (compagneDi(st).length ? limitiPianeti(st, null) : null);
+  const usate = lim && lim.usate ? lim.usate : [st.raggio / R];   // grandezze già prese nel sistema (la stella compresa)
+  let passo = 1, Lp = st.lum, Mp = st.massa;
+  if (lim){
+    if (!lim.usate){ for (const c of compagneDi(st)) usate.push(c.raggio / R); lim.usate = usate; }
+    if (lim.n) n = lim.n;
+    Lp = lim.lum; Mp = lim.massa;
+    a = Math.max(a, lim.aMin);
+    const span = Math.pow(1.57, Math.max(1, n - 1));
+    if (a * span > lim.aMax){
+      passo = Math.log(lim.aMax / a) / Math.log(span);
+      if (passo < 0.44){ passo = 0.44; a = Math.max(lim.aMin, lim.fondo, Math.min(a, lim.aMax / Math.pow(span, 0.44))); }
+    }
+  }
+  for (let k = 0; k < n && (a < 150 || k < 6) && (!lim || a <= lim.aMax); k++){
+    const temp = 278 * Math.pow(Lp, 0.25) / Math.sqrt(a) * (car ? car.caldo : 1);   // temperatura (kelvin) circa
     const h = car ? car.tinta + (rnd() - 0.5) * 90 : rnd() * 360;   // colori: nelle galassie nuove attorno al loro colore
     let c;
     if (temp > 750) c = {tipo:'lava', r: 0.3 + rnd() * 1.4, col:['#2a1a14','#ff5a1a','#802010','#ffb040'], stile:'macchie'};
@@ -2339,7 +2817,8 @@ function pianetiDi(st){
     else c = {tipo:'ghiaccio', r: 0.2 + rnd() * 0.9, col:['#dfe8f0', '#b0c4d8', '#ffffff'], stile:'crateri'};
     c.r = grandezzaDiversa(c.r, usate, Infinity);
     c.nome = st.nome + ' ' + LETTERE[k];
-    c.suaStella = st; c.aUA = a; c.dist = a * UA; c.per = 365.25 * Math.sqrt(a * a * a / st.massa); c.L0 = rnd() * 360;
+    c.suaStella = st; c.aUA = a; c.dist = a * UA; c.per = 365.25 * Math.sqrt(a * a * a / Mp); c.L0 = rnd() * 360;
+    if (lim) c.lumOspite = Lp;
     c.incl = 0; c.tilt = rnd() * 40; c.giro = 0.3 + rnd() * 2.5;
     c.massaT = c.r > 3 ? Math.pow(c.r, 2.4) : Math.pow(c.r, 3.4);
     c.raggio = c.r * R; c.gravita = gravitaDi(c); c.atterrabile = c.tipo !== 'gassoso' && c.tipo !== 'ghiacciato';
@@ -2365,8 +2844,9 @@ function pianetiDi(st){
       l.giro = l.per; l.raggio = l.r * R; l.gravita = gravitaDi(l); l.atterrabile = true; l.atmosfera = null; l.luna = true;
       lista.push(l);
     }
-    a *= 1.35 + rnd() * 0.45;
+    a *= Math.pow(1.35 + rnd() * 0.45, passo);
   }
+  if (lim && !st._lim) pianetiCompagne(st, lista, usate);   // (25 dic) i pianeti delle compagne lontane
   return lista;
 }
 // i corpi veri del Sistema solare: gravità vera, su quali si può atterrare, quali hanno l'aria
@@ -2491,8 +2971,9 @@ function attivaSistema(st){
   if (st.sole) return;   // nel Sistema solare i corpi sono quelli veri (CORPI)
   registra(st);
   corpiSistema = [corpoStella(st)];
+  for (const c of compagneDi(st)){ creaCompagna(c); corpiSistema.push(c); }   // (25 dic) le altre stelle del sistema
   aggiornaCorpiSistema();
-  corpiSistema[0].wPrev.copy(corpiSistema[0].w);
+  for (const c of corpiSistema) c.wPrev.copy(c.w);
 }
 function creaPianeti(){
   if (pianetiAttivi || !corpiSistema.length) return;
@@ -2520,14 +3001,16 @@ function liberaCorpo(c){
   if (c.orbita){ gruppoSistema.remove(c.orbita); c.orbita.geometry.dispose(); c.orbita.material.dispose(); c.orbita = null; }
   c.mesh = null; c.attivo = false; c.lodMax = undefined;
 }
-function togliPianeti(){
-  for (const c of corpiSistema.slice(1)) liberaCorpo(c);
-  corpiSistema.length = Math.min(1, corpiSistema.length);
+function togliPianeti(){   // (25 dic) le stelle del sistema restano
+  for (const c of corpiSistema.slice(1)) if (!c.stella) liberaCorpo(c);
+  let n = 0; while (n < corpiSistema.length && corpiSistema[n].stella) n++;
+  corpiSistema.length = Math.min(Math.max(1, n), corpiSistema.length);
   pianetiAttivi = false;
 }
 function disattivaSistema(){
   for (const c of corpiSistema) liberaCorpo(c);
   corpiSistema = []; pianetiAttivi = false;
+  nascondiBaglioriCompagne();
 }
 function texturaVera(c){   // l'immagine vera del pianeta (bande, crateri, macchie), disegnata la prima volta che si vede bene
   if (c.texVera || !c.mesh) return;
@@ -2555,12 +3038,19 @@ function aggiornaCorpiSistema(){
   for (let i = 1; i < corpiSistema.length; i++){
     const c = corpiSistema[i];
     c.wPrev.copy(c.w);
+    if (c.compagna){   // (25 dic) una stella compagna: la sua ellisse attorno alla sua stella
+      relCompagna(c, t, _rel).applyQuaternion(qF);
+      c.w.copy(c.padreS ? c.padreS.w : stc.w).add(_rel); c.q.copy(qF);
+      c.mesh.position.copy(c.w); c.mesh.quaternion.copy(c.q);
+      if (c.orbita){ c.orbita.position.copy(c.padreS ? c.padreS.w : stc.w); c.orbita.quaternion.copy(qF).multiply(qOrbDi(c)); }
+      continue;
+    }
     relOrbita(c, t, _rel).applyQuaternion(qF);
-    c.w.copy(c.padreC ? c.padreC.w : stc.w).add(_rel);
+    c.w.copy(baseOrbita(c, stc)).add(_rel);
     _qSpin.setFromAxisAngle(ASSE_Y_G, ((t / c.giro) % 1) * 2 * Math.PI);
     c.q.copy(qF).multiply(c.qTilt).multiply(_qSpin);
     c.mesh.position.copy(c.w); c.mesh.quaternion.copy(c.q);
-    if (c.orbita){ c.orbita.position.copy(c.padreC ? c.padreC.w : stc.w); c.orbita.quaternion.copy(qF); }
+    if (c.orbita){ c.orbita.position.copy(baseOrbita(c, stc)); c.orbita.quaternion.copy(qF); }
   }
 }
 // dove si trova adesso nel mondo qualsiasi cosa: una stella, un corpo del Sistema solare, un pianeta o una luna generati
@@ -2573,8 +3063,7 @@ function posMondo(o, out){
   if (o.attivo || !o.suaStella) return o.w ? out.copy(o.w) : out.set(0, 0, 0);   // corpo del sistema in cui sei, o del Sistema solare
   // corpo di un sistema lontano: dove sarebbe adesso
   mondoDaG(o.suaStella.G, out);
-  if (o.padreC) out.add(relOrbita(o.padreC, tempoGiorni, _rel2).applyQuaternion(qF));
-  return out.add(relOrbita(o, tempoGiorni, _rel2).applyQuaternion(qF));
+  return out.add(offsetCorpo(o, tempoGiorni, _rel2).applyQuaternion(qF));   // (25 dic) anche attorno alle stelle compagne
 }
 // fuori dal Sistema solare i suoi corpi restano dove sono davvero (servono al segnale, alla mappa, al tempo di arrivo)
 const _sW = new THREE.Vector3(), _qEW = new THREE.Quaternion();
@@ -2648,8 +3137,10 @@ const _sPos = new THREE.Vector3(), _sPos2 = new THREE.Vector3(), _dq = new THREE
 const visitati = new Set(['sole']);   // gli id dei sistemi in cui sei stato ('sole' = Sistema solare)
 function zonaSistema(st){   // fin dove arriva un sistema: oltre l'ultimo pianeta, almeno 100 UA
   if (st._zona) return st._zona;
-  let a = 0; for (const c of pianetiDi(st)) if (!c.padreC) a = Math.max(a, c.aUA);
-  return st._zona = Math.max(100, 1.5 * a) * UA;
+  let a = 0; for (const c of pianetiDi(st)) if (!c.padreC && !c.padreS) a = Math.max(a, c.aUA);
+  let z = Math.max(100, 1.5 * a);
+  if (compagneDi(st).length) z = Math.max(z, 1.2 * estensioneUA(st) + 100);   // (25 dic) anche le stelle compagne e i loro pianeti
+  return st._zona = z * UA;
 }
 // ogni fotogramma, prima di muoversi: in che sistema sei, centro del mondo, sistemi visitati
 function controllaSistema(){
@@ -2659,7 +3150,7 @@ function controllaSistema(){
   } else {
     const dA = pos.distanceTo(mondoDaG(sistema.G, _sPos));
     if (sistema.sole && dA < D_SOLARE_ENTRA && !suCorpo) tornaSolare();
-    else if (!suCorpo && vicine.length && vicine[0].dLY * LY < 0.7 * dA) cambiaAncora(vicine[0].stella);
+    else if (!suCorpo && vicine.length && vicine[0].dLY * LY < 0.7 * dA && vicine[0].dLY * LY < 0.7 * distStellaQui()) cambiaAncora(vicine[0].stella);   // (25 dic) non se sei più vicino a una stella compagna di questo sistema
     if (sistema && pos.lengthSq() > 1e24) spostaOrigine(pos);   // anche nel fotogramma in cui cambia la stella più vicina
     if (corpiSistema.length && !sistema.sole){   // pianeti e lune: solo vicino al sistema (lontano non si vedono)
       const d = pos.distanceTo(corpiSistema[0].w), z = zonaSistema(sistema);
@@ -3470,7 +3961,7 @@ function aggiornaStelle(){   // ogni fotogramma, dopo aver messo la telecamera
   u.forza.value = 0.04 + 0.96 * forzaCielo();   // di giorno, nel cielo azzurro, quasi spente
   u.px.value = renderer.getPixelRatio();
   u.escludi.value.set(st.G[0] - ref[0], st.G[1] - ref[1], st.G[2] - ref[2]);   // la stella del tuo sistema è già disegnata come sfera
-  u.rEscludi.value = 2 * zonaSistema(st) / LY;
+  u.rEscludi.value = 2 * (multiplaQui() && corpiSistema[0].eStella === st ? zonaLuce(corpiSistema[0], st) : zonaSistema(st)) / LY;   // (25 dic) come il bagliore della principale
   puntiStelle.position.copy(camera.position);
 }
 // di giorno, dentro l'aria di un pianeta (Terra compresa), il cielo stellato non si vede
@@ -3491,7 +3982,7 @@ function forzaCielo(){
 const _pSt = new THREE.Vector3();
 function posStella(){   // dove sta nel mondo la stella del sistema in cui sei
   if (!sistema) return SOLE.w;
-  if (corpiSistema.length) return corpiSistema[0].w;
+  if (corpiSistema.length) return multiplaQui() ? centroLuce(pos, _pLuce) : corpiSistema[0].w;   // (25 dic) più stelle: la loro luce mescolata
   return mondoDaG(sistema.G, _pSt);
 }
 
@@ -3504,7 +3995,7 @@ function luciGalassia(){   // alla fine di disegna, dopo aver messo la telecamer
     lodCorpi(corpiSistema, sw, st.lum);
     let nuove = 0;   // al massimo un'immagine nuova per fotogramma (così il gioco non si blocca)
     for (const c of corpiSistema){
-      if (c.stella) continue;
+      if (c.stella){ if (c.orbita) c.orbita.visible = imp.orbite; continue; }
       if (!c.texVera && nuove < 1 && raggioPixel(c.w, c.raggio) > 4){ texturaVera(c); nuove++; }
       else if (c.texVera && c.nuvole === undefined && c.ariaU && nuove < 1 && raggioPixel(c.w, c.raggio) > 10){ creaNuvole(c); nuove++; }   // (24 dic) nuvole che si muovono
       if (c.orbita) c.orbita.visible = imp.orbite && camera.position.distanceTo(c.w) > 40 * c.raggio;
@@ -3519,11 +4010,18 @@ function luciGalassia(){   // alla fine di disegna, dopo aver messo la telecamer
   sole.position.copy(pos).addScaledVector(_dirS, 80); sole.target.position.copy(pos);
   let forza = sistema ? 1.05 : sole.intensity;   // nel Sistema solare resta l'ombra della Terra (eclissi)
   if (sistema){
-    const z = zonaSistema(st), fuori = THREE.MathUtils.smoothstep(dSt, z, 3 * z);   // lontano dalla stella la sua luce si spegne piano
-    _colLuce.setRGB(st.col[0], st.col[1], st.col[2]).lerp(BIANCO, 0.45);
+    const multi = multiplaQui(), z = zonaSistema(st);
+    let fuori = THREE.MathUtils.smoothstep(dSt, z, 3 * z);   // lontano dalla stella la sua luce si spegne piano
+    let sb = sw, fuoriB = fuori, kB = 1;   // dove sta il bagliore della stella principale e quanto è grande
+    if (multi){   // (25 dic) più stelle: luce mescolata, ogni stella col suo bagliore (le più deboli più piccolo)
+      fuori = LUCE.fuori; sb = corpiSistema[0].w;
+      const zA = zonaLuce(corpiSistema[0], st); fuoriB = THREE.MathUtils.smoothstep(camera.position.distanceTo(sb), zA, 3 * zA);
+      kB = baglioriSistema(st, 19000 * cielo.scale.x);
+    } else nascondiBaglioriCompagne();
+    (multi ? _colLuce.copy(LUCE.col) : _colLuce.setRGB(st.col[0], st.col[1], st.col[2])).lerp(BIANCO, 0.45);
     sole.color.copy(_colLuce);
-    const dc = camera.position.distanceTo(sw), dist = 19000 * cielo.scale.x, k = Math.max(0.17 * (1 - fuori), 9 * st.raggio / dc) * (st.buco ? 0.4 : 1);
-    bagliore.position.copy(sw).sub(camera.position).multiplyScalar(dist / dc).add(camera.position);
+    const dc = camera.position.distanceTo(sb), dist = 19000 * cielo.scale.x, k = Math.max(0.17 * (1 - fuoriB) * kB, 9 * st.raggio / dc) * (st.buco ? 0.4 : 1);
+    bagliore.position.copy(sb).sub(camera.position).multiplyScalar(dist / dc).add(camera.position);
     bagliore.scale.setScalar(dist * k);
     // il bagliore ha il colore vero della stella (prima era schiarito verso il bianco e, sommato alla sfera, le stelle
     // rosse come Betelgeuse o Proxima sembravano gialle); il buco nero da vicino niente bagliore sopra: deve restare nero
@@ -3577,8 +4075,9 @@ function testoPosizione(){
     if (c) t = `Vicino a: <b>${c.nome}</b> · ${distanzaTesto(Math.max(0, d))}${volo ? ' · <b>in volo</b>' : ''}`;
   }
   if (sistema){
-    const st = STELLA, dS = pos.distanceTo(posStella());
-    if (dS < zonaSistema(st)) t += `<br>Sistema di <b>${st.nome}</b> · ${st.sole ? '8 pianeti' : pianetiTesto(st)}<br>(${st.descr})`;
+    const st = STELLA, dS = pos.distanceTo(centroSistema()), nS = stelleNelSistema(st);
+    if (dS < zonaSistema(st)) t += nS > 1 ? `<br>${nomeSistema(st).replace(st.nome, '<b>' + st.nome + '</b>')} · ${nS} stelle · ${pianetiTesto(st)}<br>(${tipiStelle(st)})`   // (25 dic)
+                                         : `<br>Sistema di <b>${st.nome}</b> · ${st.sole ? '8 pianeti' : pianetiTesto(st)}<br>(${st.descr})`;
     else t += `<br>Tra le stelle · dal Sole: ${distanzaTesto(pos.distanceTo(mondoDaG(SOLE_G, _sPos2)))}`;
   } else t += `<br>Distanza dalla Terra: ${distanzaTesto(pos.length() - R)}`;
   return t + vel + conta;
@@ -4676,17 +5175,20 @@ function destinazioneSistema(o, st){
 // la mappa M quando sei nel sistema di un'altra stella: la stella, i suoi pianeti sulle loro orbite, le lune nell'elenco
 function disegnaMappaSistema(){
   const st = sistema, pianeti = pianetiDi(st).filter(c => !c.padreC);
-  testiMappa('Sistema di ' + st.nome, st.buco ? 'Clicca il buco nero sulla mappa' : 'Clicca un pianeta (o la stella) sulla mappa', st.id);
+  testiMappa(nomeSistema(st), st.buco ? 'Clicca il buco nero sulla mappa' : stelleNelSistema(st) > 1 ? 'Clicca un pianeta o una delle stelle sulla mappa' : 'Clicca un pianeta (o la stella) sulla mappa', st.id);
   const lato = Math.min(innerWidth - 300, innerHeight - 110, 760);
   cvMappa.width = cvMappa.height = lato;
   const g = cvMappa.getContext('2d'), cx = lato / 2, cy = lato / 2, max = lato / 2 - 30;
   g.fillStyle = '#02040a'; g.fillRect(0, 0, lato, lato);
-  const dMax = pianeti.length ? pianeti[pianeti.length - 1].dist * 1.05 : 10 * st.raggio, d0 = pianeti.length ? pianeti[0].dist * 0.6 : st.raggio;
+  const comp = compagneDi(st), suoi = pianeti.filter(c => !c.padreS), vicineA = comp.filter(c => !c.padreS);   // (25 dic) pianeti e stelle attorno alla principale
+  let dMax = suoi.length ? suoi[suoi.length - 1].dist * 1.05 : 10 * st.raggio;
+  for (const c of vicineA) dMax = Math.max(dMax, c.dist * (1 + c.e) * 1.05);
+  const d0 = suoi.length ? suoi[0].dist * 0.6 : vicineA.length ? Math.min(...vicineA.map(c => c.dist)) * 0.6 : st.raggio;
   const scala = d => max * (0.12 + 0.88 * Math.log(1 + d / d0) / Math.log(1 + dMax / d0));
   const eDest = o => !!obiettivo && obiettivo.gal === o;
   puntiMappa.length = 0;
   g.lineWidth = 1;
-  for (const c of pianeti){
+  for (const c of suoi){
     g.strokeStyle = eDest(c) ? 'rgba(80,190,255,.9)' : 'rgba(110,160,255,.35)';
     g.beginPath(); g.arc(cx, cy, scala(c.dist), 0, Math.PI * 2); g.stroke();
   }
@@ -4704,10 +5206,42 @@ function disegnaMappaSistema(){
   g.font = '13px Segoe UI, Arial'; g.textAlign = 'center';
   if (eDest(st)){ g.strokeStyle = '#39b6ff'; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, 17, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1; }
   g.fillStyle = '#ffe9a8'; g.fillText(st.nome, cx, cy - 18);
+  // (25 dic) le stelle compagne: la loro ellisse (con la stessa scala, o con quella della loro stella), i pianeti attorno a ognuna
+  const centriM = new Map(), vO = new THREE.Vector3();
+  for (const c of comp){
+    const pc = c.padreS ? centriM.get(c.padreS) : {x: cx, y: cy, scala};
+    if (!pc) continue;
+    g.strokeStyle = eDest(c) ? 'rgba(255,205,120,.95)' : 'rgba(255,190,110,.42)'; g.beginPath();
+    for (let j = 0; j <= 96; j++){
+      puntoEllisse(c, j / 96 * 2 * Math.PI, vO).applyQuaternion(qOrbDi(c));
+      const dd = Math.hypot(vO.x, vO.z) || 1, kk = pc.scala(dd) / dd;
+      if (j) g.lineTo(pc.x + vO.x * kk, pc.y + vO.z * kk); else g.moveTo(pc.x + vO.x * kk, pc.y + vO.z * kk);
+    }
+    g.stroke();
+    relCompagna(c, tempoGiorni, vO);
+    const dd = Math.hypot(vO.x, vO.z) || 1, kk = pc.scala(dd) / dd, x = pc.x + vO.x * kk, y = pc.y + vO.z * kk;
+    const figli = pianeti.filter(p => p.padreS === c).map(p => p.dist).concat(comp.filter(q => q.padreS === c).map(q => q.dist * (1 + q.e)));
+    const spazio = Math.max(26, Math.min(80, 0.35 * Math.hypot(x - pc.x, y - pc.y)));
+    const dm = figli.length ? Math.max(...figli) * 1.05 : 10 * c.raggio, d0l = figli.length ? Math.min(...figli) * 0.6 : c.raggio;
+    const scalaL = q => spazio * (0.18 + 0.82 * Math.log(1 + q / d0l) / Math.log(1 + dm / d0l));
+    centriM.set(c, {x, y, scala: scalaL});
+    for (const p of pianeti) if (p.padreS === c){
+      g.strokeStyle = eDest(p) ? 'rgba(80,190,255,.9)' : 'rgba(110,160,255,.3)';
+      g.beginPath(); g.arc(x, y, scalaL(p.dist), 0, Math.PI * 2); g.stroke();
+    }
+    const colC = cssColore(c.col), rs = Math.max(4, Math.min(9, 6 + Math.log10(Math.max(1e-4, c.lum)) * 0.8));
+    g.fillStyle = colC; g.shadowColor = colC; g.shadowBlur = 12;
+    g.beginPath(); g.arc(x, y, rs, 0, Math.PI * 2); g.fill(); g.shadowBlur = 0;
+    if (eDest(c)){ g.strokeStyle = '#39b6ff'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, rs + 6, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1; }
+    g.fillStyle = '#ffe9a8'; g.fillText(c.nome.indexOf(st.nome + ' ') === 0 ? c.nome.slice(st.nome.length + 1) : c.nome, x, y - rs - 6);
+    puntiMappa.push({c: destinazioneSistema(c, st), x, y});
+  }
   const v = new THREE.Vector3();
   for (const c of pianeti){
     relOrbita(c, tempoGiorni, v);   // assi della galassia: il piano delle orbite è X-Z
-    const d = c.dist, k = scala(d) / d, x = cx + v.x * k, y = cy + v.z * k;
+    const cc = c.padreS ? centriM.get(c.padreS) : null;   // (25 dic) i pianeti di una compagna attorno a lei
+    if (c.padreS && !cc) continue;
+    const d = c.dist, k = (cc ? cc.scala(d) : scala(d)) / d, x = (cc ? cc.x : cx) + v.x * k, y = (cc ? cc.y : cy) + v.z * k;
     const rp = Math.max(3, Math.min(9, 3 + Math.log2(c.r * 4 + 1) * 1.6));
     g.fillStyle = c.col[0];
     g.beginPath(); g.arc(x, y, rp, 0, Math.PI * 2); g.fill();
@@ -5066,12 +5600,13 @@ function lodCorpi(lista, luce, lumStella){
     if (c.lodMax === undefined){
       const g = m.geometry;
       c.lodMax = g.type === 'SphereGeometry' && g.parameters.radius === 1 ? g.parameters.widthSegments : 0;
-      c.lodCol = new THREE.Color(c.col ? c.col[0] : '#b4b4b4');
+      c.lodCol = c.compagna ? new THREE.Color(c.col[0], c.col[1], c.col[2]) : new THREE.Color(c.col ? c.col[0] : '#b4b4b4');
     }
     const rpx = raggioPixel(c.w, c.raggio), vedi = rpx >= soglia;
     if (vedi && c.lodMax){ const n = latiPer(rpx, c.lodMax); if (m.geometry.parameters.widthSegments !== n) m.geometry = sfera(n); }
     mostraLOD(m, vedi);
-    if (!vedi && !c.sole && !c.stella) puntino(c.w, c.lodCol, magnitudine(c.w, c.raggio, ALBEDO[c.nome] || 0.3, luce, lumStella), rpx, soglia);   // le stelle lontane hanno già il loro bagliore
+    if (!vedi && !c.sole && !c.stella){ const h = c.suaStella ? ospiteDi(c) : null; puntino(c.w, c.lodCol, magnitudine(c.w, c.raggio, ALBEDO[c.nome] || 0.3, h ? h.w : luce, h ? h.lum : lumStella), rpx, soglia); }   // le stelle lontane hanno già il loro bagliore
+    else if (!vedi && c.compagna) puntino(c.w, c.lodCol, magStella(c.w, c.lum), rpx, soglia);   // (25 dic) una stella compagna lontana: un punto di luce
   }
 }
 // la Terra è fatta di più pezzi: globo, terreno vicino, nuvole, alone
@@ -5977,8 +6512,8 @@ let mappaGalAperta = false;
   // ---------- Sistemi solari (da vicino): orbite, pianeti, lune ----------
   const W_SIS = 0.12;      // sotto questa larghezza (anni luce) si vedono i pianeti
   function stellaDeiPunti(){ return punti.filter(p => p.t === 'stella' || p.o === SOLE); }
-  const R_SIS = 0.004;     // quanto può essere largo un sistema solare (anni luce, oltre l'orbita di Eris)
-  function disegnaSistemi(alfa){
+  const R_SIS = 0.25;      // quanto può essere largo un sistema solare (anni luce): con le stelle compagne fino a ~15.000 UA (25 dic)
+  function disegnaSistemi(alfa, soloStelle){   // (25 dic) soloStelle: da più lontano solo le stelle compagne larghe
     g.globalAlpha = alfa;
     const fatte = new Set();
     // anche una stella fuori dallo schermo può avere pianeti e lune dentro (es. vista sulla Terra e la Luna)
@@ -5986,10 +6521,13 @@ let mappaGalAperta = false;
     const fai = st => {
       if (!st || !st.G || st.buco || fatte.has(st.id)) return;
       loc(st.G); const lx = locTmp[0], lz = locTmp[2];
-      if (Math.abs(lx - vista.x) > mezzo || Math.abs(lz - vista.z) > mezzo) return;
+      // (25 dic) quanto è largo davvero questo sistema: oltre l'orbita di Eris (0,004 anni luce) o fin dove arrivano le compagne
+      const m2 = mezzo - R_SIS + (typeof compagneDi === 'function' ? Math.max(0.004, 1.5 * estensioneStelleUA(st) * UA_LY()) : 0.004);
+      if (Math.abs(lx - vista.x) > m2 || Math.abs(lz - vista.z) > m2) return;
       fatte.add(st.id);
       const px = sX(lz), py = sY(lx);
-      if (st === D.sole) sistemaSolare(px, py); else sistemaGenerato(st, px, py);
+      if (soloStelle){ if (st !== D.sole) stelleSistemaG(st, px, py); }
+      else if (st === D.sole) sistemaSolare(px, py); else sistemaGenerato(st, px, py);
     };
     fai(D.sole);
     for (const p of stellaDeiPunti()) fai(p.st);
@@ -6028,7 +6566,9 @@ let mappaGalAperta = false;
   }
   // posizione sulla mappa di un pianeta o di una luna generati (anni luce dalla stella: [X, Z]).
   // Le orbite stanno nel piano della galassia: X = in alto sulla mappa, Z = a destra.
+  const vSP = new THREE.Vector3();
   function spostamento(o, st, out){
+    if ((o.compagna || o.padreS) && typeof offsetCorpo === 'function'){ offsetCorpo(o, tempoGiorni, vSP); out[0] = vSP.x / D.LY; out[1] = vSP.z / D.LY; return out; }   // (25 dic)
     const t = tempoGiorni, lista = D.pianetiDi(st);
     if (!o.padreN){
       const a = o.aUA * UA_LY(), ang = (o.L0 + 360 * t / o.per) * GRADI;
@@ -6040,15 +6580,48 @@ let mappaGalAperta = false;
     out[0] += Math.sin(ang) * a; out[1] += Math.cos(ang) * a; return out;
   }
   const spTmp = [0, 0];
+  // (25 dic) le stelle compagne di un sistema: l'ellisse dell'orbita, la stella col suo alone e il nome; restituisce dove sono (pixel)
+  const vSG = new THREE.Vector3();
+  function stelleSistemaG(st, sx0, sy0){
+    const comp = compagneDi(st), centri = new Map();
+    const k = kpx / D.LY;
+    for (const c of comp){
+      const pc = c.padreS ? centri.get(c.padreS) : {x: sx0, y: sy0};
+      if (!pc) continue;
+      offsetCorpo(c, tempoGiorni, vSG);
+      const px = sx0 + vSG.z * k, py = sy0 - vSG.x * k;
+      centri.set(c, {x: px, y: py});
+      const ra = c.dist * k;
+      if (ra < 2.5 || ra > 3e6) continue;   // troppo vicina alla sua stella per vederla separata (o enorme)
+      g.strokeStyle = eMeta(c) ? 'rgba(255,205,120,.95)' : 'rgba(255,190,110,.42)'; g.beginPath();
+      for (let j = 0; j <= 96; j++){
+        puntoEllisse(c, j / 96 * 2 * Math.PI, vSG).applyQuaternion(qOrbDi(c));
+        if (j) g.lineTo(pc.x + vSG.z * k, pc.y - vSG.x * k); else g.moveTo(pc.x + vSG.z * k, pc.y - vSG.x * k);
+      }
+      g.stroke();
+      if (px < -50 || py < -50 || px > LW + 50 || py > LH + 50) continue;
+      const rp = Math.max(3.5, c.raggio * k * 1.15 + 2), col = cssColore(c.col);
+      const gr = g.createRadialGradient(px, py, 0, px, py, rp * 3); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(px, py, rp * 3, 0, 7); g.fill();
+      g.fillStyle = col; g.beginPath(); g.arc(px, py, rp, 0, 7); g.fill();
+      punti.push({x: px, y: py, rp, o: c, st, t: 'pianeta'});
+      etichetta(c.nome, px, py - rp - 7, '#ffe7b0', 5);
+    }
+    return centri;
+  }
   function sistemaGenerato(st, sx0, sy0){
     const lista = D.pianetiDi(st), dove = new Map();
     g.lineWidth = 1;
+    let centri = null;   // (25 dic) le stelle compagne (sempre ben visibili: da più lontano si vedono anche da sole)
+    if (typeof compagneDi === 'function'){ const a0 = g.globalAlpha; g.globalAlpha = 1; centri = stelleSistemaG(st, sx0, sy0); g.globalAlpha = a0; }
     for (const c of lista){
       const padre = c.padreN ? dove.get(c.padreN) : null;
       if (c.padreN && !padre) continue;
+      const centro = c.padreS && centri ? centri.get(c.padreS) : null;
+      if (c.padreS && !centro) continue;
       const a = c.padreN ? c.aR * padre.c.r * R / D.LY : c.aUA * UA_LY(), ra = a * kpx;
       if (ra < (c.padreN ? 4 : 2.5)) continue;
-      const cx = padre ? padre.x : sx0, cy = padre ? padre.y : sy0;
+      const cx = padre ? padre.x : centro ? centro.x : sx0, cy = padre ? padre.y : centro ? centro.y : sy0;
       orbitaCerchio(cx, cy, ra, c.padreN ? 'rgba(150,190,255,.32)' : 'rgba(100,160,255,.42)');
       const ang = (c.L0 + 360 * tempoGiorni / c.per) * GRADI;
       const px = cx + Math.cos(ang) * ra, py = cy - Math.sin(ang) * ra;
@@ -6186,7 +6759,12 @@ let mappaGalAperta = false;
       const n = st.buco ? 0 : D.pianetiDi(st).filter(c => !c.padreN).length;
       const gq = st.galassia || galassiaDi(st.G);
       return escHtml(st.descr || '') + (gq && !st.buco ? '<br>galassia: ' + escHtml(gq.corto) : '') + (st.buco ? '' : '<br>' + (n ? n + (n === 1 ? ' pianeta' : ' pianeti') : 'nessun pianeta'))
+        + (typeof compagneDi === 'function' && compagneDi(st).length ? '<br>' + escHtml(nomeSistema(st).replace(' di ' + st.nome, '').replace('Sistema', 'sistema')) + ': ' + stelleNelSistema(st) + ' stelle' : '')   // (25 dic)
         + (visite.ha(st.id) ? '<br><span style="color:#8fe39a">sistema già visitato</span>' : '');
+    }
+    if (o.compagna){   // (25 dic) una stella compagna
+      const pg = o.per, giro = pg < 2 ? numero(pg * 24, 1) + ' ore' : pg < 800 ? numero(pg, pg < 10 ? 1 : 0) + ' giorni' : numero(pg / 365.25, pg < 3650 ? 1 : 0) + ' anni';
+      return escHtml(o.descr || 'stella') + '<br>gira attorno a ' + escHtml(o.padreS ? o.padreS.nome : st.nome) + ' a ' + numero(o.aUA, o.aUA < 1 ? 3 : o.aUA < 10 ? 1 : 0) + ' UA<br>un giro in ' + giro;
     }
     if (o.padreN) return 'luna di ' + escHtml(o.padreN);
     return escHtml(NOMI_PIANETA[o.tipo] || 'pianeta') + ', grande ' + numero(o.r, 1) + ' volte la Terra';
@@ -6438,6 +7016,7 @@ let mappaGalAperta = false;
     disegnaVisitate();
     // 3) da molto vicino: i sistemi solari
     if (vista.w < W_SIS) disegnaSistemi(1 - liscio(vista.w, W_SIS * 0.5, W_SIS));
+    else if (vista.w < 1.2 && typeof compagneDi === 'function') disegnaSistemi(1 - liscio(vista.w, 0.6, 1.2), true);   // (25 dic) da più lontano: le stelle compagne larghe
     // 4) destinazione e TU
     disegnaDestinazione();
     disegnaTu();
@@ -6553,8 +7132,13 @@ let mappaGalAperta = false;
     }
     if (o === st){
       if (st.buco) return 0.002;
+      if (typeof compagneDi === 'function' && compagneDi(st).length) return limita(estensioneUA(st) * UA_LY() * 2.4, 1e-6, 0.5);   // (25 dic) con le stelle compagne
       const p = D.pianetiDi(st).filter(c => !c.padreN);
       return p.length ? limita(p[p.length - 1].aUA * UA_LY() * 2.8, 1e-6, 0.05) : 4e-4;    // anche i sistemi piccolissimi delle nane rosse
+    }
+    if (o.compagna){   // (25 dic) una stella compagna: i suoi pianeti (o lei con le stelle che le girano attorno)
+      const a = Math.max(0, ...D.pianetiDi(st).filter(c => c.padreS === o).map(c => c.aUA), ...compagneDi(st).filter(c => c.padreS === o).map(c => c.aUA * (1 + c.e)));
+      return a ? limita(a * UA_LY() * 2.8, 1e-7, 0.5) : o.raggio / D.LY * 40;
     }
     const r = o.r * R / D.LY;
     const lune = D.pianetiDi(st).filter(c => c.padreN === o.nome);
@@ -6671,7 +7255,7 @@ let mappaGalAperta = false;
     const st = D.stellaDaId(c.stella);
     if (!st) return null;
     if (!c.nome) return destinazione(st, st);
-    const o = D.pianetiDi(st).find(p => p.nome === c.nome);
+    const o = D.pianetiDi(st).find(p => p.nome === c.nome) || (typeof compagneDi === 'function' ? compagneDi(st).find(p => p.nome === c.nome) : null);   // (25 dic) anche le compagne
     return o ? destinazione(o, st) : null;
   }
   try {
@@ -6731,7 +7315,7 @@ const teletrasporto = (function(){
     const eStella = !!(c.sole || c.stella);
     // da che parte arrivare: dalla parte illuminata (verso la stella); per le stelle dalla parte da cui arrivavi
     if (eStella) _d.copy(pos).sub(c.w);
-    else _d.copy(c.terra || c === TERRA ? SOLE.w : (sistema ? corpiSistema[0].w : SOLE.w)).sub(c.w);
+    else _d.copy(c.terra || c === TERRA ? SOLE.w : (sistema ? luceDi(c) : SOLE.w)).sub(c.w);
     if (_d.lengthSq() < 1e-6 || !isFinite(_d.x)) _d.set(1, 0, 0);
     _d.normalize();
     _u.set(0, 1, 0).applyQuaternion(qCorpo(c));   // un po' sopra l'equatore, così si vede anche dove fa notte
@@ -10679,6 +11263,7 @@ const schedaCorpo = (function(){
       if (o.sole) return {tipo: 'solare', o: SOLE};
       return {tipo: o.buco ? 'buco' : 'stella', o};
     }
+    if (o.compagna) return {tipo: 'stella', o, st: o.suaStella};   // (25 dic) una stella compagna
     if (o.suaStella || s) return {tipo: 'pianeta', o, st: o.suaStella || s};
     return null;
   }
@@ -10720,13 +11305,14 @@ const schedaCorpo = (function(){
       riga(r, 'Si può atterrare', 'no: niente torna indietro da un buco nero');
     } else if (x.tipo === 'stella'){
       const T = 5778 * Math.pow(o.lum / Math.pow(o.raggio / RAGGIO_SOLE, 2), 0.25);
-      tipo = o.descr || 'stella'; nota = o.famosa ? 'stella vera, conosciuta' : '';
+      tipo = o.descr || 'stella'; nota = o.famosa || o.vera ? 'stella vera, conosciuta' : '';
       riga(r, 'Tipo', (o.descr || '') + (SIGLA[o.tipo] ? ' · classe ' + SIGLA[o.tipo] : ''));
       riga(r, 'Diametro', kmTesto(2 * o.raggio / 1000) + ' (' + num(o.raggio / RAGGIO_SOLE) + ' volte il Sole)');
       riga(r, 'Massa', num(o.massa) + ' volte il Sole');
       riga(r, 'Luminosità', (o.lum >= 1e4 ? grande(o.lum) : num(o.lum, o.lum < 0.01 ? 4 : undefined)) + ' volte il Sole');
       riga(r, 'Temperatura della superficie', num(Math.round(T / 10) * 10, 0) + ' °C circa');
-      const tutti = pianetiDi(o), pp = tutti.filter(c => !c.padreC);
+      const sS = o.compagna ? x.st : o, comp = compagneDi(sS);   // (25 dic) più stelle: i pianeti di questa stella, le altre stelle
+      const tutti = comp.length ? pianetiDi(sS).filter(c => ospiteDi(c) === (o.compagna ? o : null)) : pianetiDi(o), pp = tutti.filter(c => !c.padreC);
       riga(r, 'Pianeti', pp.length ? pp.length + (pp.length === 1 ? ' pianeta' : ' pianeti') : 'nessuno');
       riga(r, 'Lune', String(tutti.length - pp.length));
       if (pp.length){
@@ -10734,15 +11320,24 @@ const schedaCorpo = (function(){
         riga(r, 'Pianeti abitabili', ab ? String(ab) : 'nessuno');
         riga(r, 'Sistema largo', num(pp[pp.length - 1].aUA * 2) + ' UA');
       }
-      const gx = galassiaDi(o.G);
+      if (comp.length){
+        riga(r, 'Stelle nel sistema', String(comp.length + 1) + ' (' + esc(nomeSistema(sS).replace('Sistema', 'sistema')) + ')');
+        if (o.compagna){
+          riga(r, 'Gira attorno a', esc(o.padreS ? o.padreS.nome : sS.nome));
+          riga(r, 'Distanza', num(o.aUA, o.aUA < 1 ? 3 : undefined) + ' UA (orbita ' + (o.e > 0.05 ? 'ellittica, eccentricità ' + num(o.e, 2) : 'quasi tonda') + ')');
+          riga(r, 'Un giro', durata(o.per));
+        } else riga(r, 'Le altre stelle', comp.map(c => esc(c.nome) + ' (' + esc(c.descr) + ', ' + num(c.aUA, c.aUA < 1 ? 3 : undefined) + ' UA)').join('<br>'));
+      }
+      if (REALI[sS.nome] && REALI[sS.nome].lontane) riga(r, 'Vicina', esc(REALI[sS.nome].lontane));
+      const gx = galassiaDi(sS.G);
       riga(r, 'Galassia', gx ? esc(gx.nome) : 'Via Lattea');
-      riga(r, 'Distanza dalla Terra', alTesto(distG(o.G, SOLE_G)));
+      riga(r, 'Distanza dalla Terra', alTesto(distG(sS.G, SOLE_G)));
       const d = distDaTe(o); riga(r, 'Distanza da te', d === null ? null : distanzaTesto(d));
       try { if (visitati.has(o.id)) riga(r, 'Visitato', '<span style="color:#8fe39a">sì, ci sei già stato</span>'); } catch (e){}
     } else if (x.tipo === 'pianeta'){
       const s = x.st, luna = !!o.padreC, base = luna ? o.padreC : o;
       let caldo = 1; try { const nv = galassiaNuovaDi(s.G); if (nv && nv.car && nv.car.caldo) caldo = nv.car.caldo; } catch (e){}
-      const K = 278 * Math.pow(s.lum, 0.25) / Math.sqrt(base.aUA) * caldo;   // come la calcola il gioco quando crea il pianeta
+      const K = 278 * Math.pow(base.lumOspite || s.lum, 0.25) / Math.sqrt(base.aUA) * caldo;   // come la calcola il gioco quando crea il pianeta
       tipo = luna ? 'luna di ' + o.padreN : (NOMI_TIPO_PIANETA[o.tipo] || 'pianeta');
       riga(r, 'Tipo', luna ? 'luna rocciosa' : NOMI_TIPO_PIANETA[o.tipo]);
       try { if (TIPI_ASPETTO.includes(o.tipo)) riga(r, 'Aspetto', 'n. ' + numIt(aspettoDi(o) + 1, 0) + ' di ' + numIt(ASPETTI_PER_TIPO, 0) + ' (mai uguale a un altro)'); } catch (e){}
@@ -10762,7 +11357,9 @@ const schedaCorpo = (function(){
         riga(r, 'Anelli', o.anelli ? 'sì' : 'no');
       }
       riga(r, 'Si può atterrare', o.atterrabile ? 'sì' : 'no (è tutto gas: ti fermi sopra le nuvole)');
-      riga(r, 'Stella', esc(s.nome) + ' (' + esc(s.descr || '') + ')');
+      const hS = base.padreS || null;   // (25 dic) pianeti di una stella compagna
+      riga(r, 'Stella', hS ? esc(hS.nome) + ' (' + esc(hS.descr || '') + ')' : esc(s.nome) + ' (' + esc(s.descr || '') + ')');
+      if (compagneDi(s).length) riga(r, 'Sistema', esc(nomeSistema(s)) + ', ' + stelleNelSistema(s) + ' stelle');
       const gx = galassiaDi(s.G);
       riga(r, 'Galassia', gx ? esc(gx.nome) : 'Via Lattea');
       riga(r, 'Distanza dalla Terra', alTesto(distG(s.G, SOLE_G)));
@@ -11351,7 +11948,9 @@ const portali = (function(){
       const k = c ? (c.atterrabile === false ? 0 : R_.metalloCorpo) : R_.metalloTerra;
       if (k){ stiva.metallo += k * dt; raccolta = `Estrai metallo da ${c ? c.nome : 'Terra'}: +${num(k)} t al secondo`; return; }
     } else {
-      const st = stellaQui(), d = pos.distanceTo(posMondo(st, _w)), rr = st.raggio || RAGGIO_SOLE;
+      let st = stellaQui(), d = pos.distanceTo(posMondo(st, _w)), rr = st.raggio || RAGGIO_SOLE;
+      if (sistema && typeof multiplaQui === 'function' && multiplaQui()) for (const c of corpiSistema) if (c.compagna){   // (25 dic) anche dalle stelle compagne
+        const dc = pos.distanceTo(c.w); if (dc / c.raggio < d / rr){ st = c; d = dc; rr = c.raggio; } }
       if (d < R_.esoticaRaggi * rr){
         const k = R_.esotica[st.buco ? 'BH' : st.tipo] || R_.esotica.altro;
         stiva.esotica += k * dt; raccolta = `Raccogli materia esotica da ${st.nome}: +${num(k, 1)} kg al secondo`; return;

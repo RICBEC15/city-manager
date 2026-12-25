@@ -4,6 +4,8 @@ Gioco nello spazio in 3D (un solo file HTML, funziona anche offline): Terra e si
 
 Pianeti realistici: immagini vere dei pianeti del Sistema solare, atmosfera con cielo azzurro, tramonti e bagliore sui bordi, nuvole che si muovono con la loro ombra, giorno e notte con le luci delle città, rilievi, crateri e sassi disegnati sul suolo, ombre delle montagne.
 
+Stelle doppie, triple e multiple: ogni sistema ha da 1 a 5 stelle, con le probabilità degli studi scientifici (Offner e altri 2023: stelle come il Sole 55% singole, 33% doppie, 8% triple, 3% quadruple, 1% quintuple; le nane rosse più spesso da sole, le stelle azzurre quasi sempre in gruppo). Le stelle girano su ellissi stabili, i pianeti stanno attorno a una stella sola o attorno alla coppia (limiti di Holman e Wiegert 1999), e le stelle famose sono come nella realtà: Alfa Centauri A e B, Sirio e Procione con la loro nana bianca, Castore con 6 stelle, Capella, Mizar e Alcor, Algol, Rigel, la Stella Polare e altre.
+
 **Gioca:** https://ricbec15.github.io/city-manager/space-wars/
 
 ## File
