@@ -127,6 +127,15 @@
 <!-- Three.js r128 incluso qui sotto, cosi il gioco funziona anche senza internet -->
 <script>/*THREE_LIB*/</script>
 <script>
+// (25 dic) barra di ricerca delle mappe: mentre scrivi nella casella i tasti vanno solo lì. Questo ascoltatore è il primo
+// del gioco (in cattura, sulla finestra), così G, M, Esc, WASD, +/- delle mappe e i tasti del gioco non scattano mentre scrivi.
+for (const tipo of ['keydown', 'keyup', 'keypress']) addEventListener(tipo, e => {
+  const t = e.target;
+  if (!t || !t.closest || !t.closest('.cercaBox')) return;
+  if (!t.offsetParent){ if (t.blur) t.blur(); return; }   // mappa chiusa: la casella non si prende più i tasti del gioco
+  e.stopImmediatePropagation();
+  if (tipo === 'keydown' && window.tastoCerca) window.tastoCerca(e);
+}, true);
 // ---------- Misure (in metri) ----------
 const R = 6371000;               // raggio vero della Terra: 6371 km, quindi è larga 12.742 km come nella realtà
 const ALTEZZA = 1.80;            // altezza del personaggio
@@ -2772,6 +2781,77 @@ for (const g of GALASSIE){   // i buchi neri giganti al centro delle altre galas
   s.descr = 'buco nero gigante al centro di ' + g.corto; s.galassia = g; s._zona = Math.max(100 * UA, 20 * s.raggio);
   g.stellaBuco = s; FAMOSE.push(s);
 }
+// ---------- Dieci Soli (25 dic): l'unico sistema con 10 stelle di tutto il gioco ----------
+// Riccardo: "uno per 8 galassie da 10 stelle nello stesso sistema", poi "deve essercene uno in una di otto galassie".
+// I sistemi più ricchi di stelle mai osservati ne hanno 7 (Nu Scorpii, AR Cassiopeiae): uno da 10 è rarissimo, quindi ce n'è
+// uno solo, in una di 8 galassie vere. Un sistema così largo (la coppia più lontana è a 9000 UA) dura poco: le stelle che
+// passano vicino lo sfasciano in qualche centinaio di milioni di anni, quindi si trova solo dove nascono tante stelle nuove.
+// Le 8 galassie sono quelle del gioco dove nascono più stelle; quale la decide un numero casuale fisso, con probabilità
+// proporzionale alle stelle che nascono ogni anno (masse solari all'anno, valori degli studi, arrotondati).
+// Le stelle stanno in 5 coppie strette, una coppia dentro l'altra come in Castore (6 stelle): solo così un sistema
+// così grande resta stabile, perché ogni coppia è almeno 4-5 volte più lontana di quella che ha dentro e le orbite
+// sono quasi tonde (eccentricità al massimo 0,15: più allungate, le coppie si disturberebbero).
+// Sono nate tutte insieme, circa 200 milioni di anni fa: le più pesanti sono già una gigante arancione (Da) e una nana
+// bianca (Db); le altre sono ancora stelle "normali", dalla stella azzurra al centro alle nane rosse più fuori.
+// Formato delle compagne: quello delle stelle multiple (st._comp, che compagneDi(st) usa così com'è); le stelle le disegna
+// quel codice e i pianeti li fa pianetiDi, attorno alle coppie e alle stelle dove l'orbita resta stabile.
+const DIECI_SOLI = (function(){
+  const NASCITE = {'Sigaro': 10, 'NGC 253': 4, 'Vortice': 3, 'Girandola': 2.5, 'Via Lattea': 1.65, 'Bode': 0.6, 'Triangolo': 0.45, 'Andromeda': 0.4};
+  // l'estrazione si fa sulla tabella fissa (così il posto non cambia se altre parti del gioco aggiungono o cambiano galassie)
+  const rnd = generatore(hashStr('Dieci Soli') + 10); rnd(); rnd();
+  const nomi = Object.keys(NASCITE), tot = nomi.reduce((t, n) => t + NASCITE[n], 0);
+  let u = rnd() * tot, nomeScelto = nomi[nomi.length - 1];
+  for (const n of nomi){ if (u < NASCITE[n]){ nomeScelto = n; break; } u -= NASCITE[n]; }
+  const trovata = nomeScelto === 'Via Lattea' ? null : GALASSIE.find(x => x.corto === nomeScelto) || null;
+  const scelta = {nome: trovata || nomeScelto === 'Via Lattea' ? nomeScelto : 'Via Lattea', g: trovata};   // (se mancasse: Via Lattea)
+  const probabilita = Math.round(100 * NASCITE[scelta.nome] / tot);
+  const g = scelta.g;
+  let G;
+  if (!g){   // nella Via Lattea: su un braccio, a 34.000 anni luce dal centro (36.000 dal Sole)
+    const r = 34000, th = Math.log(r / 6000) / Math.tan(12 * GRADI);
+    G = [r * Math.cos(th), 0, r * Math.sin(th)];
+  } else if (g.disco){   // a metà strada tra il centro e il bordo, proprio su un braccio
+    const k = 0.45 * g.R, th = g.tanP ? Math.log((k + 1) / g.Rd) / g.tanP - g.fase / (g.bracci || 2) : rnd() * 2 * Math.PI;
+    const a = k * Math.cos(th), b = k * Math.sin(th);
+    G = [0, 1, 2].map(q => g.c[q] + g.e1[q] * a + g.e2[q] * b);
+  } else {               // galassia ellittica: un po' fuori dal centro, dove le stelle sono ancora fitte
+    const k = 1.2 * (g.a || g.R / 4), th = rnd() * 2 * Math.PI;
+    G = [0, 1, 2].map(q => g.c[q] + (g.e1[q] * Math.cos(th) + g.e2[q] * Math.sin(th)) * k);
+  }
+  // la stella principale (Aa): stella azzurra di 3,6 masse solari, al centro della coppia centrale
+  const s = new Stella('DIECI', G, TIPO.B, 250, 0);
+  s.nome = 'Dieci Soli'; s.famosa = true; s.dieci = true;
+  s.raggio = 2.9 * RAGGIO_SOLE; s.massa = 3.6; s.col = [0.78, 0.85, 1]; s.lettera = 'Aa';
+  s.galassiaDieci = scelta.nome; s.probabilitaDieci = probabilita;   // (per la scheda: quante probabilità aveva questa galassia)
+  if (g) s.galassia = g;
+  s._zona = 13000 * UA;   // fino a oltre la coppia più lontana (Ea ed Eb, a 9000 UA: nel punto più lontano 9540)
+  // lettera, tipo, descrizione, colore, luminosità (Sole = 1), raggio (Soli), massa (Soli), gira attorno a, distanza (UA),
+  // eccentricità, L0, inclinazione, nodo, periastro (gradi). Le quattro coppie larghe stanno in quattro direzioni diverse
+  // (L0 + nodo + periastro = 130°, 250°, 15°, 330°), così sulle mappe non si coprono.
+  const dati = [
+    ['Ab', 'A',  'stella bianca',             [0.86, 0.9, 1],    35,    2.0,   2.5,  'Aa', 0.12, 0,    40,   0,   0,   0],
+    ['Ba', 'G',  'nana gialla, come il Sole', [1, 0.95, 0.85],   1.15,  1.0,   1.05, 'Aa', 60,   0.1,  15,   8,   40,  75],
+    ['Bb', 'K',  'nana arancione',            [1, 0.78, 0.58],   0.2,   0.7,   0.72, 'Ba', 0.35, 0.03, 300,  3,   200, 10],
+    ['Ca', 'F',  'stella bianco-gialla',      [1, 0.97, 0.9],    5,     1.5,   1.45, 'Aa', 380,  0.08, 275, -14,  115, 220],
+    ['Cb', 'M',  'nana rossa',                [1, 0.62, 0.45],   0.03,  0.44,  0.45, 'Ca', 1.2,  0.1,  70,   5,   300, 140],
+    ['Da', 'GR', 'gigante arancione',         [1, 0.72, 0.48],   900,   35,    4.1,  'Aa', 1900, 0.1,  175,  22,  250, 310],
+    ['Db', 'D',  'nana bianca',               [0.85, 0.9, 1],    0.02,  0.008, 1.05, 'Da', 5,    0.15, 200, -9,   20,  95],
+    ['Ea', 'M',  'nana rossa',                [1, 0.62, 0.45],   0.012, 0.32,  0.32, 'Aa', 9000, 0.06, 345, -6,   160, 185],
+    ['Eb', 'M',  'nana rossa',                [1, 0.58, 0.4],    0.003, 0.2,   0.18, 'Ea', 0.06, 0,    160,  11,  80,  0]
+  ];
+  const lettere = ['Aa'].concat(dati.map(d => d[0]));
+  const massaDi = l => l === 'Aa' ? s.massa : dati.find(d => d[0] === l)[6];
+  const coppia = l => lettere.filter(x => x[0] === l[0]).reduce((t, x) => t + massaDi(x), 0);   // le due stelle di una coppia
+  const dentro = l => lettere.filter(x => x[0] <= l[0]).reduce((t, x) => t + massaDi(x), 0);    // tutte le coppie fino a quella
+  s._comp = dati.map(([lettera, tipo, descr, col, lum, rs, massa, padre, aUA, e, L0, incl, nodo, peri]) => {
+    // per (giorni): terza legge di Keplero con la massa che sta dentro l'orbita (la coppia stretta, o tutte le coppie interne)
+    const M = lettera[1] === 'b' ? coppia(lettera) : dentro(lettera);
+    return {nome: 'Dieci Soli ' + lettera, lettera, tipo, descr, col, lum, raggio: rs * RAGGIO_SOLE, massa,
+            padre: lettere.indexOf(padre), aUA, e, per: 365.25 * Math.sqrt(aUA * aUA * aUA / M), L0, incl, nodo, peri, compagna: true};
+  });
+  FAMOSE.push(s);
+  return s;
+})();
 const famosePerId = new Map(FAMOSE.map(s => [s.id, s]));
 const STELLA_SOLE = new Stella('sole', SOLE_G, TIPO.G, 1, 0);
 STELLA_SOLE.nome = 'Sole'; STELLA_SOLE.sole = true; STELLA_SOLE.famosa = true; STELLA_SOLE.raggio = RAGGIO_SOLE; STELLA_SOLE.massa = 1; STELLA_SOLE.descr = 'la nostra stella';
@@ -7855,7 +7935,11 @@ let mappaGalAperta = false;
     applicaStato = function(s){ applicaPrima(s); if (s && 'destinazione' in s){ try { obiettivo = daCodice(s.destinazione); } catch(e){ obiettivo = null; } } };
   } catch(e){}
   // mentre la mappa è aperta non serve disegnare il mondo 3D dietro (è coperto): il computer respira
-  try { const renderPrima = renderizza; renderizza = function(){ if (!mappaGalAperta) renderPrima(); }; } catch(e){}
+  try { const renderPrima = renderizza; renderizza = function(){ if (!mappaGalAperta) renderPrima(); }; } catch(e){}  // (25 dic) per la barra di ricerca (blocco RICERCA in fondo)
+  window.mappaGalApi = {destinazione, mostra, mostraGalassia, tornaVL, volaA, wTutta, aggiornaPannello, richiedi, apri, chiudi, vista,
+    quadroDi, cambiaQuadro, centro: () => glob(vista.x, vista.y, vista.z), tuY: () => { aggiornaTu(); return loc(tuG)[1]; },
+    // la mappa va su un corpo (stella, compagna, pianeta) con la larghezza che si vuole (anni luce)
+    vedi: (o, st, w) => { const [x, z] = suMappa(o, st); volaA(x, z, (st && st.G ? loc(st.G)[1] : vista.y), w * Math.max(1, LW / LH)); }};
 })();
 // ---------- Teletrasporto (24 dic) ----------
 // Porta il giocatore vicino alla destinazione scelta (puntino azzurro, mappa M o mappa G): pianeta, luna o stella,
@@ -11896,7 +11980,7 @@ const schedaCorpo = (function(){
       riga(r, 'Si può atterrare', 'no: niente torna indietro da un buco nero');
     } else if (x.tipo === 'stella'){
       const T = 5778 * Math.pow(o.lum / Math.pow(o.raggio / RAGGIO_SOLE, 2), 0.25);
-      tipo = o.descr || 'stella'; nota = o.famosa || o.vera ? 'stella vera, conosciuta' : '';
+      tipo = o.descr || 'stella'; nota = o.dieci || (o.compagna && x.st && x.st.dieci) ? 'l\'unico sistema con 10 stelle di tutto l\'universo' : o.famosa || o.vera ? 'stella vera, conosciuta' : '';
       riga(r, 'Tipo', (o.descr || '') + (SIGLA[o.tipo] ? ' · classe ' + SIGLA[o.tipo] : ''));
       riga(r, 'Diametro', kmTesto(2 * o.raggio / 1000) + ' (' + num(o.raggio / RAGGIO_SOLE) + ' volte il Sole)');
       riga(r, 'Massa', num(o.massa) + ' volte il Sole');
@@ -13288,6 +13372,544 @@ const portali = (function(){
           stato: () => ({salto, attesa, pannelloAperto}), codice, daCodice, aggiornaTempi, boccaW, boccaQ, boccaQui, grafiche, locale};
 })();
 // ==== PORTALI FINE ====
+// ==== RICERCA INIZIO ====
+// ---------- Barra di ricerca (25 dic): nelle mappe M e G si cerca per nome e ci si teletrasporta ----------
+// Riccardo: "aggiungi una barra di ricerca" (per trovare Dieci Soli, il sistema da 10 stelle). Cerca:
+//  - il Sistema solare (pianeti, lune, pianeti nani, asteroidi), le stelle vere con le loro compagne (es. "Sirio B"),
+//    i buchi neri, le galassie (anche coi nomi inglesi), Dieci Soli con le sue 10 stelle, i pianeti e le lune di tutte;
+//  - i sistemi che hai visitato, quello in cui sei, le stelle più vicine e la destinazione, coi loro pianeti e lune;
+//  - poi, un po' alla volta, le stelle generate attorno a te (nella mappa G: attorno al centro della mappa, se è vicina);
+//  - "3 stelle", "sistema triplo", "stelle doppie", "5 stelle"...: i sistemi con quel numero di stelle, dai più vicini
+//    (prima le stelle vere, come Castore che ne ha 6; "10 stelle" trova Dieci Soli).
+// Clic su un risultato (o Invio): diventa la destinazione e la mappa ci va. "Vai" (o Maiusc+Invio): teletrasporto.
+// Frecce su/giù: scegli il risultato. Esc: cancella (la seconda volta esce dalla casella).
+const ricerca = (function(){
+  const norm = s => String(s == null ? '' : s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // nomi in inglese (e qualche altro modo di scriverli)
+  const ALIAS = {
+    Sole: ['sun', 'sistema solare'], Terra: ['earth', 'pianeta terra'], Luna: ['moon'], Mercurio: ['mercury'], Venere: ['venus'],
+    Marte: ['mars'], Giove: ['jupiter'], Saturno: ['saturn'], Urano: ['uranus'], Nettuno: ['neptune'], Plutone: ['pluto'],
+    Cerere: ['ceres'], Ganimede: ['ganymede'], Encelado: ['enceladus'], Tritone: ['triton'], Caronte: ['charon'], Titano: ['titan'],
+    Phobos: ['fobos'], Teti: ['tethys'], Rea: ['rhea'], Giapeto: ['iapetus'], Amaltea: ['amalthea'], Iperione: ['hyperion'],
+    Febe: ['phoebe'], Proteo: ['proteus'], Nereide: ['nereid'], Notte: ['nix'], Idra: ['hydra'], Pallade: ['pallas'], Igea: ['hygiea'],
+    'Alfa Centauri': ['alpha centauri', 'rigil kentaurus'], 'Stella di Barnard': ['barnard s star', 'barnard'], Sirio: ['sirius'],
+    Procione: ['procyon'], Polluce: ['pollux'], Arturo: ['arcturus'], Castore: ['castor'], Regolo: ['regulus'], Canopo: ['canopus'],
+    'Stella Polare': ['polaris', 'polare'], 'Sagittarius A*': ['sgr a', 'sagittario a'],
+    'Grande Nube': ['large magellanic cloud', 'lmc', 'nube di magellano'], 'Piccola Nube': ['small magellanic cloud', 'smc', 'nube di magellano'],
+    Andromeda: ['andromeda galaxy', 'm31'], Triangolo: ['triangulum', 'm33'], Bode: ['bode s galaxy', 'm81'], Sigaro: ['cigar galaxy', 'm82'],
+    Girandola: ['pinwheel galaxy', 'm101'], Vortice: ['whirlpool galaxy', 'm51'], Sombrero: ['sombrero galaxy', 'm104'], M87: ['virgo a'],
+    'NGC 253': ['sculptor galaxy', 'galassia dello scultore'], Barnard: ['barnard s galaxy', 'ngc 6822']
+  };
+  const ALIAS_DIECI = ['sistema da 10 stelle', '10 stelle', 'dieci stelle', 'sistema da dieci stelle', '10 soli', 'sistema dieci stelle', 'stelle multiple'];
+  const ICONA_GAL = 'radial-gradient(circle, #fff6dc 0 18%, #b8c8ff 30%, rgba(120,150,255,.25) 70%, transparent 72%)';
+  const compagne = st => { try { return (typeof compagneDi === 'function' ? compagneDi(st) : st._comp) || []; } catch (e){ return st._comp || []; } };
+  // "Sistema decuplo di Dieci Soli": i nomi dei sistemi delle stelle multiple arrivano a 7 stelle
+  if (typeof NOMI_MULTIPLO !== 'undefined'){ NOMI_MULTIPLO[8] = NOMI_MULTIPLO[8] || 'ottuplo'; NOMI_MULTIPLO[9] = NOMI_MULTIPLO[9] || 'nonuplo'; NOMI_MULTIPLO[10] = NOMI_MULTIPLO[10] || 'decuplo'; }
+  const nomeMultiplo = n => 'sistema ' + (typeof NOMI_MULTIPLO !== 'undefined' && NOMI_MULTIPLO[n] ? NOMI_MULTIPLO[n] : 'di ' + n + ' stelle');
+  const tipiDi = st => { try { return typeof tipiStelle === 'function' ? tipiStelle(st) : ''; } catch (e){ return ''; } };
+  const pianetiSicuri = st => { try { return pianetiDi(st) || []; } catch (e){ return []; } };
+  const galCorto = G => { const g = galassiaDi(G); return g ? g.corto : 'Via Lattea'; };
+
+  // ---------- Le voci che si possono trovare ----------
+  // {nome, n (nome per il confronto), al (altri nomi), tipo, o (oggetto), st (la sua stella), gx (galassia), chiave, rango}
+  function voce(nome, tipo, o, st, rango, al){
+    const e = {nome, n: norm(nome), al: (al || []).map(norm).filter(Boolean), tipo, o, st, rango: rango || 0};
+    e.chiave = tipo + '|' + (st && st.id ? st.id : '') + '|' + nome;
+    e.parole = e.n.split(' ');
+    return e;
+  }
+  function vociStella(st, rango, lista){   // la stella, le sue compagne, i suoi pianeti e lune
+    if (st.sole) return lista;
+    const al = (ALIAS[st.nome] || []).slice();
+    if (st.buco) al.push('buco nero', 'buco nero ' + st.nome);
+    if (st.dieci) al.push(...ALIAS_DIECI);
+    lista.push(voce(st.nome, st.buco ? 'buco' : 'stella', st, st, rango + (st.dieci ? 30 : 0), al));
+    compagne(st).forEach((k, i) => { if (k && k.nome) lista.push(voce(k.nome, 'compagna', k, st, rango + (st.dieci ? 20 : 0) - i * 0.01)); });
+    for (const p of pianetiSicuri(st)) if (p && p.nome) lista.push(voce(p.nome, p.padreN || p.padreC ? 'luna' : 'pianeta', p, st, rango - 4));
+    return lista;
+  }
+  let fisse = null;
+  function vociFisse(){   // una volta sola: Sistema solare, stelle vere (con Dieci Soli), galassie
+    if (fisse) return fisse;
+    fisse = [];
+    for (const c of CORPI){
+      const t = c.sole ? 'sole' : c.padre ? 'luna' : 'corpo';
+      fisse.push(voce(c.nome, t, c, STELLA_SOLE, c.sole || c.terra ? 40 : c.padre ? 26 : 34, ALIAS[c.nome]));
+    }
+    for (const st of FAMOSE) vociStella(st, 25, fisse);
+    fisse.push(voce('Via Lattea', 'galassia', null, null, 36, ['milky way', 'la nostra galassia', 'galassia']));
+    for (const gx of GALASSIE){
+      // (34: scrivendo "Agata" o "M87" viene prima la galassia e poi il suo buco nero "Agata*", "M87*")
+      const e = voce(gx.nome, 'galassia', gx, null, 34, [gx.corto, 'galassia ' + gx.corto].concat(ALIAS[gx.corto] || []));
+      e.gx = gx; fisse.push(e);
+    }
+    return fisse;
+  }
+  const perStella = new Map();   // le voci dei sistemi generati, fatte una volta per stella
+  function vociVariabili(){       // sistemi visitati, quello in cui sei, le stelle vicine, la destinazione
+    const out = [], fatte = new Set();
+    const metti = st => {
+      if (!st || st.sole || st.famosa || fatte.has(st.id)) return;
+      fatte.add(st.id);
+      let v = perStella.get(st.id);
+      if (!v){ v = vociStella(st, 12, []); perStella.set(st.id, v); }
+      for (const e of v) out.push(e);
+    };
+    for (const id of visitati){ if (id !== 'sole'){ try { metti(stellaDaId(id)); } catch (e){} } }
+    metti(sistema);
+    for (const v of vicine) metti(v.stella);
+    if (obiettivo && obiettivo.suaStella) metti(obiettivo.suaStella);
+    return out;
+  }
+
+  // ---------- Quanto un nome somiglia a quello che hai scritto ----------
+  function quasi(q, t, max){   // quante lettere sbagliate (scambi compresi) tra q e l'inizio di t: max+1 se di più
+    const n = q.length, m = Math.min(t.length, n + max);
+    let p2 = null, p1 = new Array(m + 1), c;
+    for (let j = 0; j <= m; j++) p1[j] = j;
+    for (let i = 1; i <= n; i++){
+      c = new Array(m + 1); c[0] = i;
+      let minRiga = c[0];
+      for (let j = 1; j <= m; j++){
+        const costo = q[i - 1] === t[j - 1] ? 0 : 1;
+        let v = Math.min(p1[j] + 1, c[j - 1] + 1, p1[j - 1] + costo);
+        if (p2 && i > 1 && j > 1 && q[i - 1] === t[j - 2] && q[i - 2] === t[j - 1]) v = Math.min(v, p2[j - 2] + 1);
+        c[j] = v; if (v < minRiga) minRiga = v;
+      }
+      if (minRiga > max) return max + 1;
+      p2 = p1; p1 = c;
+    }
+    let best = max + 1;
+    for (let j = Math.max(0, n - max); j <= m; j++) best = Math.min(best, p1[j]);
+    return best;
+  }
+  function punteggio(e, q, qp, simili){
+    let best = 0;
+    const testi = e.al.length ? [e.n].concat(e.al) : [e.n];
+    for (let k = 0; k < testi.length; k++){
+      const t = testi[k];
+      let s = 0;
+      if (t === q) s = 1000;
+      else if (t.startsWith(q)) s = 900 - Math.min(60, t.length - q.length);
+      else {
+        const w = k ? t.split(' ') : e.parole;
+        if (qp.every(p => w.some(x => x.startsWith(p)))) s = 760 - Math.min(60, t.length - q.length);
+        else if (q.length >= 2 && t.includes(q)) s = 560;
+        else if (simili && q.length >= 4){
+          const max = q.length >= 7 ? 2 : 1;
+          let d = max + 1;
+          for (let i = 0; i < w.length && d > 0; i++){   // da una parola qualsiasi del nome in poi
+            if (w[i][0] !== q[0] && (w[i][1] !== q[0] || w[i][0] !== q[1])) continue;
+            d = Math.min(d, quasi(q, w.slice(i).join(' '), max));
+          }
+          if (d <= max) s = 380 - 70 * d;
+        }
+      }
+      if (k) s -= 6;   // un altro nome: un pochino meno del nome vero
+      if (s > best) best = s;
+    }
+    return best;
+  }
+
+  // ---------- "3 stelle", "sistema triplo", "stelle doppie": quante stelle deve avere il sistema ----------
+  const NUMERI = {due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10};
+  const MULTIPLI = [[/^(dopp(io|ia|ie|i)|binari[oae]?|binary|double)$/, 2], [/^tripl[oaei]$/, 3], [/^quadrupl[oaei]$/, 4], [/^quintupl[oaei]$/, 5],
+                    [/^sestupl[oaei]$/, 6], [/^settupl[oaei]$/, 7], [/^ottupl[oaei]$/, 8], [/^nonupl[oaei]$/, 9], [/^decupl[oaei]$/, 10]];
+  const PAROLE_STELLE = new Set(['stella', 'stelle', 'sole', 'soli', 'star', 'stars']);
+  const RIEMPITIVI = new Set(['sistema', 'sistemi', 'solare', 'solari', 'system', 'systems', 'da', 'di', 'con', 'a', 'un', 'una', 'il', 'i', 'le', ...PAROLE_STELLE]);
+  function quanteChieste(q){   // 0 = non è una ricerca così; -1 = "stelle multiple" (3 o più)
+    const tutte = q.split(' '), resto = tutte.filter(p => !RIEMPITIVI.has(p));
+    if (resto.length !== 1) return 0;
+    const p = resto[0];
+    if (/^multipl[oaei]$/.test(p)) return -1;
+    for (const [re, n] of MULTIPLI) if (re.test(p)) return n;
+    if (!tutte.some(x => PAROLE_STELLE.has(x))) return 0;
+    const n = NUMERI[p] || (/^\d+$/.test(p) ? +p : 0);
+    return n >= 2 && n <= 10 ? n : 0;
+  }
+  const quanteVannoBene = (n, N) => N < 0 ? n >= 3 : n === N;
+
+  // ---------- Distanza da te ----------
+  const tuG = [0, 0, 0], _v = new THREE.Vector3();
+  function distanza(e){   // metri (galassie: dal centro)
+    gDaMondo(pos, tuG);
+    try {
+      if (e.tipo === 'galassia') return e.gx ? distG(tuG, e.gx.c) * LY : Math.hypot(tuG[0], tuG[1], tuG[2]) * LY;
+      if (CORPI.includes(e.o)) return Math.max(0, pos.distanceTo(e.o.w) - e.o.raggio);
+      const st = e.st;
+      if (!st) return Infinity;
+      const dSt = distG(tuG, st.G) * LY;
+      if (e.o === st || dSt > 1e15) return Math.max(0, dSt - (st.raggio || 0));
+      return Math.max(0, pos.distanceTo(posMondo(e.o, _v)) - (e.o.raggio || 0));
+    } catch (err){ return Infinity; }
+  }
+  function info(e, d){
+    const dove = d === Infinity ? '' : (e.tipo === 'galassia' ? (e.gx ? alTesto(d / LY) + ' da te' : (galassiaDi(tuG) ? 'fuori di qui' : 'ci sei dentro')) : (d < 1 ? 'qui' : distanzaTesto(d)));
+    const vis = e.st && e.o === e.st && visitati.has(e.st.id) ? ' · visitato' : '';
+    let t = '';
+    if (e.tipo === 'galassia') t = e.gx ? (e.gx.descrTipo || 'galassia') : 'la nostra galassia';
+    else if (CORPI.includes(e.o)){
+      const c = e.o;
+      t = c.sole ? 'la nostra stella' : c.terra ? 'casa nostra' : c.padre ? 'luna di ' + c.padre : c.asteroide ? 'asteroide' : c.nano ? 'pianeta nano' : 'pianeta del Sistema solare';
+    }
+    else if (e.tipo === 'compagna') t = 'stella di ' + e.st.nome + (e.o.descr ? ', ' + e.o.descr : '');
+    else if (e.o === e.st){
+      const n = e.st.buco ? 1 : 1 + compagne(e.st).length, tipi = n > 1 ? tipiDi(e.st) : '';
+      t = (e.st.dieci ? '10 stelle in 5 coppie' : e.st.buco ? 'buco nero' : n > 1 ? nomeMultiplo(n) + (tipi ? ': ' + tipi : '') : (e.st.descr || 'stella')) + ' · ' + galCorto(e.st.G);
+    }
+    else if (e.tipo === 'luna') t = 'luna di ' + (e.o.padreN || (e.o.padreC && e.o.padreC.nome) || '');
+    else t = (NOMI_TIPO_PIANETA[e.o.tipo] || 'pianeta') + ' di ' + ((e.o.padreS && e.o.padreS.nome) || e.st.nome);
+    return t + (dove ? ' · ' + dove : '') + vis;
+  }
+  function colore(e){
+    const o = e.o;
+    if (e.tipo === 'galassia') return ICONA_GAL;
+    if (CORPI.includes(o)) return o.sole ? '#ffd860' : o.terra ? '#4f9cff' : (o.col ? o.col[0] : '#ccc');
+    if (e.tipo === 'buco') return '#000';
+    if (e.tipo === 'stella' || e.tipo === 'compagna') return o.col ? cssColore(o.col) : '#fff';
+    return o.col ? o.col[0] : '#aaa';
+  }
+
+  // ---------- Destinazione, mappa, teletrasporto ----------
+  function destinazione(e){
+    const o = e.o, st = e.st;
+    if (e.tipo === 'galassia'){
+      if (!e.gx) return SOLE;
+      const s = ingressoGalassia(e.gx); if (!s) return null;
+      const d = destinazioneSistema(s, s); d.nome = s.nome + ' (' + e.gx.corto + ')'; return d;
+    }
+    if (CORPI.includes(o)) return o;
+    if (st.sole) return SOLE;
+    return destinazioneSistema(o, st);   // (anche le stelle compagne: posMondo sa dove sono)
+  }
+  const api = () => window.mappaGalApi || null;
+  function mostraInG(e){
+    const A = api(); if (!A) return;
+    if (e.tipo === 'galassia'){
+      if (e.gx) A.mostraGalassia(e.gx);
+      else { A.tornaVL(); A.volaA(0, 0, A.tuY(), A.wTutta()); }
+      A.aggiornaPannello(); A.richiedi(); return;
+    }
+    const st = CORPI.includes(e.o) ? STELLA_SOLE : e.st;
+    A.cambiaQuadro(A.quadroDi(st.sole ? null : galassiaDi(st.G)));
+    if (CORPI.includes(e.o)) A.mostra(e.o, STELLA_SOLE);
+    else if (e.tipo === 'compagna'){
+      const o = e.o;   // una stella compagna: lei con quello che le gira attorno; se non ha niente, lei e la stella attorno a cui gira
+      if (compagne(st).some(c => c.padreS === o) || pianetiSicuri(st).some(p => p.padreS === o && !p.padreC)) A.mostra(o, st);
+      else A.vedi(o.padreS || st, st, 2.8 * (o.aUA || 1) * (1 + (o.e || 0)) * UA / LY);
+    }
+    else A.mostra(e.o, st);   // (una stella con le compagne: la mappa le fa vedere tutte)
+    A.aggiornaPannello(); A.richiedi();
+  }
+  function eQui(e){   // si vede nella mappa M di adesso?
+    if (CORPI.includes(e.o)) return !sistema || !!sistema.sole;
+    return !!(sistema && !sistema.sole && e.st && e.st.id === sistema.id);
+  }
+  function scegliVoce(b, e){   // diventa la destinazione e la mappa la mostra
+    const d = destinazione(e);
+    if (e.tipo === 'galassia' && !e.gx){ if (b.quale === 'G') mostraInG(e); else { chiudiMappaM(); apriG(() => mostraInG(e)); } return; }
+    if (!d){ avviso('Non trovo una stella dove arrivare lì', 3000); return; }
+    if (b.quale === 'M'){
+      if (eQui(e)){ scegli(d); return; }
+      obiettivo = d; chiudiMappaM(); apriG(() => mostraInG(e)); return;
+    }
+    obiettivo = d;
+    mostraInG(e);
+  }
+  function chiudiMappaM(){ mappaAperta = false; elMappa.style.display = 'none'; }
+  function apriG(poi){
+    const A = api(); if (!A) return;
+    A.apri(); if (poi) setTimeout(poi, 0);
+  }
+  function vaiVoce(b, e){   // teletrasporto
+    const d = destinazione(e);
+    if (!d){ avviso('Non posso teletrasportarti lì', 3000); return; }
+    obiettivo = d;
+    b.input.blur();
+    if (mappaGalAperta){ const c = document.getElementById('mgChiudi'); if (c) c.click(); }
+    if (mappaAperta) chiudiMappa();
+    teletrasporto.vai();
+  }
+
+  // ---------- Cercare ----------
+  const MAX_RIGHE = 40, SUGGERIMENTO = 'Prova "10 stelle", "sistema triplo" o "Sirio B"';
+  function cerca(b){
+    const q = norm(b.input.value);
+    b.q = q; b.att = 0;
+    fermaScan();
+    if (!q){ b.ris = []; disegna(b); b.stato.textContent = document.activeElement === b.input ? SUGGERIMENTO : ''; return; }
+    const qp = q.split(' '), trovati = [], visti = new Set();
+    const prova = (e, simili) => {
+      if (visti.has(e.chiave)) return;
+      const s = punteggio(e, q, qp, simili);
+      if (s > 0){ visti.add(e.chiave); trovati.push({e, s: s + e.rango}); }
+    };
+    const tutte = vociFisse().concat(vociVariabili()), N = quanteChieste(q);
+    for (const e of tutte) prova(e, false);
+    if (trovati.length < 8 && !N) for (const e of tutte) prova(e, true);   // poche: anche i nomi scritti un po' male
+    for (const r of trovati) r.d = distanza(r.e);
+    if (N) for (const e of tutte){   // i sistemi conosciuti con quel numero di stelle (prima le stelle vere, se non sono lontanissime)
+      if (e.tipo !== 'stella' || visti.has(e.chiave) || !quanteVannoBene(1 + compagne(e.st).length, N)) continue;
+      visti.add(e.chiave);
+      const d = distanza(e);
+      trovati.push({e, s: 800 + (d < 30000 * LY || e.st.dieci ? e.rango : 0), d});
+    }
+    ordina(trovati);
+    b.ris = trovati.slice(0, MAX_RIGHE); b.visti = visti;
+    disegna(b);
+    if (N){ avviaScanSistemi(b, N); return; }
+    if (trovati.length && trovati[0].s - trovati[0].e.rango >= 990){ b.stato.textContent = ''; return; }   // nome esatto: basta così
+    avviaScan(b, q, qp);
+  }
+  // prima chi somiglia di più, poi i più vicini (k = distanza dal centro della ricerca, d = distanza da te)
+  const ordina = l => l.sort((a, b) => (b.s - a.s) || ((a.k !== undefined ? a.k : a.d) - (b.k !== undefined ? b.k : b.d)));
+
+  // ---------- Stelle generate attorno: un po' per volta, senza bloccare il gioco ----------
+  // celle da 20 anni luce (stelle comuni, fino a 130 al), da 200 (luminose, fino a 900 al), da 2000 (luminosissime, fino a 11.000 al)
+  const SCAN_LIV = [{n: 6, max: 260000, ms: 4}, {n: 4, max: 140000, ms: 3}, {n: 5, max: 40000, ms: 1}];
+  const scan = {b: null, timer: 0};
+  function fermaScan(){ if (scan.timer) clearTimeout(scan.timer); scan.timer = 0; scan.b = null; }
+  function centroScan(b){
+    const A = api();
+    if (b.quale === 'G' && A && mappaGalAperta && A.vista.w < 6000) return {G: A.centro(), dove: 'attorno al centro della mappa', vicino: 'al centro della mappa'};
+    return {G: gDaMondo(pos, [0, 0, 0]), dove: 'attorno a te', vicino: 'a te'};
+  }
+  function avviaScan(b, q, qp){
+    if (q.length < 3 || !/[a-z]/.test(q)){ b.stato.textContent = b.ris.length ? '' : 'Nessun risultato'; return; }
+    const c = centroScan(b);
+    scan.b = b; scan.q = q; scan.qp = qp; scan.centro = c.G; scan.dove = c.dove; scan.modo = 'nomi'; scan.tu = gDaMondo(pos, [0, 0, 0]);
+    scan.q0 = qp.reduce((a, x) => x.length > a.length ? x : a, '');
+    scan.liv = SCAN_LIV.map((p, l) => ({l, celle: celleAttorno(l, c.G, p.n), i: 0, contate: 0, max: p.max, ms: p.ms}));
+    scan.contate = 0; scan.nuovi = 0; scan.ultimo = performance.now();
+    b.stato.textContent = 'Cerco anche tra le stelle ' + scan.dove + '…';
+    scan.timer = setTimeout(passoScan, 30);
+  }
+  // i sistemi generati con un certo numero di stelle, dai più vicini: le stelle delle celle da 20 anni luce fino a 80-100
+  // anni luce, più le stelle luminose (bianche, azzurre, giganti) delle celle da 200. Si ferma appena ha i 30 più vicini.
+  const QUANTI_SISTEMI = 30, MEZZA_DIAG = [17.4, 174];
+  function avviaScanSistemi(b, N){
+    const testoN = N < 0 ? 'con 3 o più stelle' : 'con ' + N + ' stelle';
+    if (N > 5){   // i sistemi generati hanno al massimo 5 stelle: restano solo quelli veri e Dieci Soli
+      b.stato.textContent = b.ris.length ? '' : 'Nessun sistema ' + testoN + ': quelli generati ne hanno al massimo 5, poi ci sono Castore (6) e Dieci Soli (10)';
+      return;
+    }
+    const c = centroScan(b);
+    scan.b = b; scan.N = N; scan.testoN = testoN; scan.modo = 'sistemi'; scan.centro = c.G; scan.dove = c.dove; scan.vicino = c.vicino;
+    scan.tu = gDaMondo(pos, [0, 0, 0]); scan.dd = []; scan.limite = Infinity;
+    scan.liv = [{l: 0, celle: celleAttorno(0, c.G, 4), i: 0, contate: 0, max: 150000, ms: 5},
+                {l: 1, celle: celleAttorno(1, c.G, 1), i: 0, contate: 0, max: 30000, ms: 2}];
+    scan.contate = 0; scan.nuovi = 0; scan.ultimo = performance.now();
+    b.stato.textContent = 'Cerco i sistemi ' + testoN + ' più vicini ' + c.vicino + '…';
+    scan.timer = setTimeout(passoScan, 30);
+  }
+  function guardaCellaSistemi(l, c){
+    const b = scan.b, N = scan.N;
+    for (let m = 0; m < c.n; m++){
+      const st = stellaSingola(l, c, m);
+      if (!quanteVannoBene(1 + compagne(st).length, N)) continue;
+      const e = voce(st.nome, 'stella', st, st, 0);
+      if (b.visti.has(e.chiave)) continue;
+      b.visti.add(e.chiave);
+      const k = distG(scan.centro, st.G);
+      b.ris.push({e, s: 800, d: distG(scan.tu, st.G) * LY, k: k * LY});
+      scan.nuovi++;
+      scan.dd.push(k);
+      if (scan.dd.length >= QUANTI_SISTEMI){ scan.dd.sort((x, y) => x - y); scan.dd.length = QUANTI_SISTEMI; scan.limite = scan.dd[QUANTI_SISTEMI - 1]; }
+    }
+  }
+  function celleAttorno(l, G, n){
+    const L = LATI_CELLA[l], ci = Math.floor(G[0] / L), cj = Math.floor(G[1] / L), ck = Math.floor(G[2] / L), out = [];
+    for (let a = -n; a <= n; a++) for (let b = -n; b <= n; b++) for (let e = -n; e <= n; e++){
+      const i = ci + a, j = cj + b, k = ck + e;
+      const dx = (i + 0.5) * L - G[0], dy = (j + 0.5) * L - G[1], dz = (k + 0.5) * L - G[2];
+      out.push([dx * dx + dy * dy + dz * dz, i, j, k]);
+    }
+    return out.sort((p, q) => p[0] - q[0]);
+  }
+  function passoScan(){
+    scan.timer = 0;
+    const b = scan.b;
+    if (!b || !(mappaAperta || mappaGalAperta)) return;
+    const sistemi = scan.modo === 'sistemi';
+    let finito = true;
+    for (const lv of scan.liv){
+      const t0 = performance.now();
+      while (lv.i < lv.celle.length && lv.contate < lv.max && performance.now() - t0 < lv.ms){
+        if (sistemi && Math.sqrt(lv.celle[lv.i][0]) - MEZZA_DIAG[lv.l] > scan.limite){ lv.i = lv.celle.length; break; }   // i più vicini ci sono già tutti
+        const [, i, j, k] = lv.celle[lv.i++];
+        const c = datiCella(lv.l, i, j, k);
+        lv.contate += c.n; scan.contate += c.n;
+        if (sistemi) guardaCellaSistemi(lv.l, c); else guardaCella(lv.l, c);
+      }
+      if (lv.i < lv.celle.length && lv.contate < lv.max) finito = false;
+    }
+    const ora = performance.now();
+    if (scan.nuovi && (finito || ora - scan.ultimo > 250)){ scan.nuovi = 0; scan.ultimo = ora; ordina(b.ris); b.ris.length = Math.min(b.ris.length, MAX_RIGHE); disegna(b); }
+    const quante = numIt(scan.contate, 0);
+    if (finito){
+      if (sistemi) b.stato.textContent = !scan.contate && !b.ris.length ? 'Qui attorno non ci sono stelle: avvicinati a una galassia'
+        : b.ris.length ? 'I sistemi ' + scan.testoN + ' più vicini ' + scan.vicino + ' (' + quante + ' stelle controllate)'
+        : 'Nessun sistema ' + scan.testoN + ' tra le ' + quante + ' stelle ' + scan.dove;
+      else b.stato.textContent = b.ris.length ? 'Controllate anche ' + quante + ' stelle ' + scan.dove
+        : 'Nessun risultato tra le stelle conosciute e ' + quante + ' stelle ' + scan.dove + ': prova a scrivere il nome intero, o avvicina la mappa a dove l\'hai vista';
+      scan.b = null; return;
+    }
+    b.stato.textContent = sistemi ? 'Cerco i sistemi ' + scan.testoN + ' più vicini ' + scan.vicino + '… ' + quante + ' stelle controllate'
+      : 'Cerco anche tra le stelle ' + scan.dove + '… ' + quante + ' controllate';
+    scan.timer = setTimeout(passoScan, 0);
+  }
+  function guardaCella(l, c){
+    const lettera = LETTERA_LIV[l], q = scan.q, q0 = scan.q0, b = scan.b;
+    for (let m = 0; m < c.n; m++){
+      const id = lettera + c.key + ',' + m;
+      const G = [c.G[3*m], c.G[3*m+1], c.G[3*m+2]];
+      const nome = nomeCasuale(generatore(hashStr(id)), sillabeDi(G)), n = nome.toLowerCase();
+      const conPianeta = q.length > n.length + 1 && q.startsWith(n + ' ');
+      if (n.indexOf(q0) < 0 && !conPianeta) continue;
+      const st = stellaSingola(l, c, m);
+      if (b.visti.has('stella|' + st.id + '|' + st.nome)) continue;
+      const lista = vociStella(st, 0, []);
+      for (const e of lista){
+        if (b.visti.has(e.chiave)) continue;
+        const s = punteggio(e, q, scan.qp, false);
+        if (s <= 0) continue;
+        b.visti.add(e.chiave);
+        b.ris.push({e, s: s + e.rango, d: distG(scan.tu, st.G) * LY, k: distG(scan.centro, st.G) * LY});
+        scan.nuovi++;
+      }
+    }
+  }
+
+  // ---------- La lista dei risultati ----------
+  function nomeEvidenziato(nome, q){
+    const span = document.createElement('div'); span.className = 'cercaNome';
+    const n = norm(nome);
+    let i = -1;
+    if (q && n.length === nome.length) i = n.indexOf(q);   // (solo se il nome non ha lettere strane: le posizioni coincidono)
+    if (i < 0){ span.textContent = nome; return span; }
+    span.append(nome.slice(0, i));
+    const mk = document.createElement('mark'); mk.textContent = nome.slice(i, i + q.length); span.append(mk);
+    span.append(nome.slice(i + q.length));
+    return span;
+  }
+  function disegna(b){
+    b.lista.textContent = '';
+    b.ris.forEach((r, k) => {
+      const e = r.e, riga = document.createElement('div');
+      riga.className = 'cercaVoce' + (k === b.att ? ' attiva' : '');
+      const ico = document.createElement('span'); ico.className = 'cercaIco';
+      const col = colore(e);
+      if (col.startsWith('radial')) ico.style.background = col; else ico.style.backgroundColor = col;
+      if (e.tipo === 'buco') ico.style.boxShadow = '0 0 0 2px #ffa850 inset';
+      if (e.tipo === 'luna') ico.style.transform = 'scale(.75)';
+      const testo = document.createElement('div'); testo.className = 'cercaTesto';
+      testo.append(nomeEvidenziato(e.nome, b.q));
+      const inf = document.createElement('div'); inf.className = 'cercaInfo'; inf.textContent = info(e, r.d);
+      testo.append(inf);
+      const vai = document.createElement('button'); vai.className = 'cercaVai'; vai.textContent = 'Vai'; vai.title = 'Teletrasportati qui';
+      vai.onclick = ev => { ev.stopPropagation(); vaiVoce(b, e); };
+      riga.onclick = () => { b.att = k; evidenzia(b); scegliVoce(b, e); };
+      riga.append(ico, testo, vai);
+      b.lista.append(riga);
+    });
+  }
+  function evidenzia(b){
+    [...b.lista.children].forEach((r, k) => r.classList.toggle('attiva', k === b.att));
+    const r = b.lista.children[b.att]; if (r && r.scrollIntoView) r.scrollIntoView({block: 'nearest'});
+  }
+
+  // ---------- Le due barre (mappa G e mappa M) ----------
+  const stile = document.createElement('style');
+  stile.textContent = `
+    .cercaBox{margin:6px 0 8px;position:relative;text-align:left}
+    .cercaRiga{position:relative}
+    .cercaBox .campoCerca{width:100%;box-sizing:border-box;padding:7px 26px 7px 30px;border-radius:8px;border:1px solid rgba(120,170,255,.45);
+      background:rgba(10,20,40,.92) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Ccircle cx='6' cy='6' r='4.4' fill='none' stroke='%239cc8ff' stroke-width='1.8'/%3E%3Cpath d='M9.3 9.3l3.5 3.5' stroke='%239cc8ff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 9px 50%;
+      color:#fff;font-size:15px;outline:none;font-family:inherit}
+    .cercaBox .campoCerca:focus{border-color:#5fb8ff;box-shadow:0 0 0 2px rgba(60,160,255,.25)}
+    .cercaBox .campoCerca::placeholder{color:rgba(200,215,240,.55)}
+    .cercaBox button.cercaX{position:absolute;right:3px;top:50%;transform:translateY(-50%);width:auto!important;margin:0!important;padding:0 7px!important;background:none;border:none;
+      color:#9fb4d0;font-size:19px!important;line-height:1;cursor:pointer;display:none;box-shadow:none}
+    .cercaBox button.cercaX:hover{color:#fff;background:none}
+    .cercaLista{max-height:44vh;overflow:auto;margin-top:4px;border-radius:8px;background:rgba(255,255,255,.04)}
+    .cercaLista:empty{display:none}
+    .cercaVoce{display:flex;align-items:center;gap:7px;padding:5px 6px;border-radius:7px;cursor:pointer;line-height:1.25}
+    .cercaVoce:hover{background:rgba(60,170,255,.14)} .cercaVoce.attiva{background:rgba(60,170,255,.28)}
+    .cercaIco{flex:none;width:11px;height:11px;border-radius:50%}
+    .cercaTesto{flex:1;min-width:0}
+    .cercaNome{font-size:14px;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .cercaNome mark{background:none;color:#7fd0ff}
+    .cercaInfo{font-size:12px;opacity:.75;line-height:1.3}
+    .cercaBox button.cercaVai{display:block;flex:none;width:auto!important;margin:0!important;padding:3px 9px!important;font-size:12px!important;border-radius:6px}
+    .cercaStato{font-size:12px;opacity:.75;margin-top:3px;min-height:0}
+  `;
+  document.head.appendChild(stile);
+  const barre = [];
+  function creaBarra(quale, contenitore, primaDi){
+    const box = document.createElement('div'); box.className = 'cercaBox';
+    box.innerHTML = '<div class="cercaRiga"><input class="campoCerca" type="text" spellcheck="false" autocomplete="off"'
+      + ' placeholder="Cerca stella, pianeta, galassia…" aria-label="Cerca per nome"><button class="cercaX" title="Cancella">×</button></div>'
+      + '<div class="cercaLista"></div><div class="cercaStato"></div>';
+    contenitore.insertBefore(box, primaDi || null);
+    const b = {quale, box, input: box.querySelector('input'), lista: box.querySelector('.cercaLista'), stato: box.querySelector('.cercaStato'),
+               x: box.querySelector('.cercaX'), ris: [], att: 0, q: '', visti: new Set(), t: 0};
+    box._barra = b;
+    b.input.addEventListener('input', () => {
+      b.x.style.display = b.input.value ? 'block' : 'none';
+      clearTimeout(b.t); b.t = setTimeout(() => cerca(b), 90);
+    });
+    b.input.addEventListener('focus', () => { if (!b.input.value) b.stato.textContent = SUGGERIMENTO; else if (!b.ris.length) cerca(b); });
+    b.input.addEventListener('blur', () => { if (!b.input.value) b.stato.textContent = ''; });
+    b.x.onclick = () => { pulisci(b); b.input.focus(); };
+    b.muovi = d => { if (!b.ris.length) return; b.att = (b.att + d + b.ris.length) % b.ris.length; evidenzia(b); };
+    b.invio = tele => { clearTimeout(b.t); if (norm(b.input.value) !== b.q) cerca(b); const r = b.ris[b.att]; if (!r) return; if (tele) vaiVoce(b, r.e); else scegliVoce(b, r.e); };
+    b.pulisci = () => pulisci(b);
+    barre.push(b);
+    return b;
+  }
+  function pulisci(b){ b.input.value = ''; b.x.style.display = 'none'; clearTimeout(b.t); cerca(b); }
+  window.tastoCerca = function(e){
+    const box = e.target.closest('.cercaBox'), b = box && box._barra;
+    if (!b) return;
+    if (e.key === 'ArrowDown'){ e.preventDefault(); b.muovi(1); }
+    else if (e.key === 'ArrowUp'){ e.preventDefault(); b.muovi(-1); }
+    else if (e.key === 'Enter'){ e.preventDefault(); b.invio(e.shiftKey || e.ctrlKey); }
+    else if (e.key === 'Escape'){ e.preventDefault(); if (b.input.value) b.pulisci(); else b.input.blur(); }
+  };
+  // nella mappa G: in cima al pannello, sotto il titolo; nella mappa M: in cima, prima del segnale
+  const latoG = document.getElementById('mgLato');
+  if (latoG){ const h = latoG.querySelector('h2'); creaBarra('G', latoG, h ? h.nextSibling : latoG.firstChild); }
+  const latoM = document.getElementById('latoMappa');
+  if (latoM) creaBarra('M', latoM, latoM.firstChild);
+  // aprendo una mappa i risultati si rifanno (le distanze e i sistemi visitati cambiano)
+  setInterval(() => {
+    for (const b of barre){
+      const aperta = b.quale === 'G' ? mappaGalAperta : mappaAperta;
+      if (aperta && !b.aperta && b.input.value) cerca(b);
+      if (!aperta && document.activeElement === b.input) b.input.blur();   // mappa chiusa: i tasti tornano al gioco
+      b.aperta = aperta;
+    }
+  }, 300);
+  const elInfo = document.getElementById('info');
+  if (elInfo) elInfo.innerHTML = elInfo.innerHTML.replace('T: teletrasportati alla destinazione (puntino azzurro)<br>',
+    'T: teletrasportati alla destinazione (puntino azzurro)<br>Mappe M e G: in alto la barra di ricerca per nome<br>');
+  return {cerca: (testo, quale) => { const b = barre.find(x => x.quale === (quale || 'G')); if (!b) return null; b.input.value = testo; cerca(b); return b; },
+          barre, norm, vociFisse};
+})();
+// Dieci Soli: un messaggio speciale la prima volta che ci arrivi
+if (typeof DIECI_SOLI !== 'undefined'){
+  // nella scritta in basso l'elenco dei tipi delle 10 stelle sarebbe lunghissimo: per Dieci Soli una frase corta
+  if (typeof tipiStelle === 'function'){ const tipiPrima = tipiStelle; tipiStelle = function(st){ return st && st.dieci ? '5 coppie di stelle, una dentro l\'altra' : tipiPrima(st); }; }
+  const primaVisita = segnaVisitato;
+  segnaVisitato = function(){
+    const gia = visitati.has('DIECI');
+    primaVisita();
+    if (!gia && visitati.has('DIECI'))
+      avviso('Hai trovato Dieci Soli: l\'unico sistema con 10 stelle di tutto l\'universo! Sistemi visitati: ' + visitati.size.toLocaleString('it-IT'), 9000);
+  };
+}
+// ==== RICERCA FINE ====
 apriMenu();
 ciclo();
 </script>

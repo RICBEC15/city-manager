@@ -6,6 +6,10 @@ Pianeti realistici: immagini vere dei pianeti del Sistema solare, atmosfera con 
 
 Stelle doppie, triple e multiple: ogni sistema ha da 1 a 5 stelle, con le probabilità degli studi scientifici (Offner e altri 2023: stelle come il Sole 55% singole, 33% doppie, 8% triple, 3% quadruple, 1% quintuple; le nane rosse più spesso da sole, le stelle azzurre quasi sempre in gruppo). Le stelle girano su ellissi stabili, i pianeti stanno attorno a una stella sola o attorno alla coppia (limiti di Holman e Wiegert 1999), e le stelle famose sono come nella realtà: Alfa Centauri A e B, Sirio e Procione con la loro nana bianca, Castore con 6 stelle, Capella, Mizar e Alcor, Algol, Rigel, la Stella Polare e altre.
 
+Dieci Soli: in tutto l'universo del gioco c'è un solo sistema con 10 stelle (i più ricchi mai osservati davvero ne hanno 7, come Nu Scorpii e AR Cassiopeiae). Sta in una delle 8 galassie vere dove nascono più stelle, estratta a caso con probabilità proporzionale alle stelle che vi nascono ogni anno: è uscita la galassia Vortice (M51), che aveva il 13%. Le 10 stelle sono 5 coppie strette una dentro l'altra, come in Castore, dalla stella azzurra al centro alle nane rosse a 9000 UA, con 47 pianeti attorno.
+
+Barra di ricerca nelle mappe M e G: scrivi un nome (stella, stella compagna, pianeta, luna, galassia, anche in inglese o scritto un po' male) e scegli il risultato per vederlo sulla mappa, o premi "Vai" per teletrasportarti. Scrivendo "3 stelle", "sistema doppio" o "5 stelle" trovi i sistemi più vicini con quel numero di stelle; "10 stelle" trova Dieci Soli.
+
 **Gioca:** https://ricbec15.github.io/city-manager/space-wars/
 
 ## File
