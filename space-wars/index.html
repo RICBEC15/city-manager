@@ -2232,6 +2232,13 @@ const GALASSIE = (function(){
     const ra = ((Math.atan2(e[1], e[0]) / GRADI + 360) % 360) / 15, dec = Math.asin(e[2]) / GRADI;
     lista.push([nome, corto, ra, dec, d, tipo, N, R, 0, 0, Object.assign({asse}, x)]);
   }
+  // --- TON 618 (25 dic, Riccardo: "aggiungi ton 618 al gioco") ---
+  // Il quasar con uno dei buchi neri più grandi che si conoscano. Posizione vera nel cielo (AR 12h 28m 25s, dec +31° 28' 38",
+  // Cani da Caccia); distanza = il viaggio della sua luce, 10,8 miliardi di anni. La galassia che lo ospita c'è ma non si riesce
+  // a vedere (il quasar la abbaglia): tipo, numero di stelle e grandezza sono una stima. Com'è fatto, le mappe e la scheda sono
+  // nel blocco "TON 618" in fondo. Sta in coda alla lista: così le altre galassie restano identiche a prima.
+  lista.push(['Galassia di TON 618', 'TON 618', 12.47360, 31.47714, 1.08e10, 'ellittica', 5e11, 60000, 35, 60,
+    {descr: 'la galassia che ospita il quasar TON 618: non si riesce a vedere, quindi forma e stelle sono una stima', q: 0.8, buco: ['TON 618', 4.07e10]}]);
   const NOMI_TIPO = TIPI_GALASSIE;   // (25 dic) i 5 tipi di prima + i 20 nuovi
   const rot = e => MAT_EQ_G.map(r => r[0] * e[0] + r[1] * e[1] + r[2] * e[2]);
   const croce = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -2355,6 +2362,7 @@ function distanzaCentri(G){   // distanza dal centro della galassia più vicina 
   return d;
 }
 function alTesto(al){
+  if (al >= 1e9) return numIt(al / 1e9, al < 1e10 ? 2 : 1) + ' miliardi di anni luce';   // (25 dic) fino a TON 618
   if (al >= 1e6) return numIt(al / 1e6, al < 1e7 ? 2 : 1) + ' milioni di anni luce';
   return numIt(al, al < 10 ? 1 : 0) + (al >= 0.95 && al < 1.05 ? ' anno luce' : ' anni luce');
 }
@@ -2423,8 +2431,9 @@ const GLSL_GALASSIE = `
     vec3 altreGalassie(vec3 d){   // la luce delle altre galassie lungo la linea di vista (stessa forma delle stelle generate)
       vec3 luce = vec3(0.0);
       for (int k = 0; k < NG; k++){
-        vec3 oc = pos - gC[k].xyz;
+        vec3 oc = gC[k].xyz;   // tu meno il centro della galassia: già contato dal gioco (galassieRelative)
         float rb = gC[k].w, b = dot(oc, d), D = b * b - (dot(oc, oc) - rb * rb);
+        if (rb <= 0.0) continue;   // troppo lontana: da qui è più piccola di un puntino
         if (D <= 0.0) continue;
         float s = sqrt(D), tb = -b + s, ta = max(-b - s, inizio);
         if (tb <= ta) continue;
@@ -2505,8 +2514,9 @@ const GLSL_FORME = !FORME_NEL_CIELO ? GLSL_SENZA_FORME : `
     vec3 altreForme(vec3 d){   // la luce delle galassie inventate lungo la linea di vista
       vec3 luce = vec3(0.0);
       for (int k = 0; k < NF; k++){
-        vec3 oc = pos - fC[k].xyz;
+        vec3 oc = fC[k].xyz;   // (25 dic) tu meno il centro della galassia: già contato dal gioco (galassieRelative)
         float rb = fC[k].w, b = dot(oc, d), D = b * b - (dot(oc, oc) - rb * rb);
+        if (rb <= 0.0) continue;   // troppo lontana: da qui è più piccola di un puntino
         if (D <= 0.0) continue;
         float s = sqrt(D), tb = -b + s, ta = max(-b - s, inizio);
         if (tb <= ta) continue;
@@ -2606,6 +2616,22 @@ const GLSL_FORME = !FORME_NEL_CIELO ? GLSL_SENZA_FORME : `
       return luce;
     }`;
 // ==== FORME DELLE GALASSIE NEL CIELO FINE ====
+// (25 dic, TON 618) Dove sei tu rispetto a ogni galassia: lo conta il gioco con numeri precisi e lo passa alla scheda video in gC
+// (galassie vere) e fC (galassie inventate). Prima gC e fC erano il centro della galassia e la sottrazione la faceva la scheda
+// video: a miliardi di anni luce, vicino a TON 618, i suoi numeri non bastano più e sbaglierebbe di centinaia di anni luce.
+// Una galassia che da lì è più piccola di un puntino del cielo (più lontana di 5000 volte il suo raggio) non si conta: raggio 0.
+const GALASSIE_CON_FORMA = GALASSIE.filter(g => g.forma);
+function galassieRelative(G){
+  const metti = (a, lista) => {
+    for (let k = 0; k < lista.length; k++){
+      const g = lista[k], x = G[0] - g.c[0], y = G[1] - g.c[1], z = G[2] - g.c[2];
+      a[k].set(x, y, z, g.rb > 2e-4 * Math.hypot(x, y, z) ? g.rb : 0);
+    }
+  };
+  metti(UNIF_GALASSIE.gC.value, GALASSIE_VERE);
+  if (UNIF_FORME.fC) metti(UNIF_FORME.fC.value, GALASSIE_CON_FORMA);
+}
+galassieRelative(SOLE_G);
 
 // --- quante stelle ci sono in ogni punto (le stesse forme della Via Lattea sfumata) ---
 function braccio(x, z){     // 0,4 tra un braccio e l'altro, fino a 2 sui bracci (due bracci a spirale inclinati di 12°)
@@ -2703,6 +2729,9 @@ function liberaCelle(){   // si dimenticano le celle usate meno di recente (si p
     celle[l].delete(key); oggettiCelle[l].delete(key); stelleInMemoria -= n;
   }
 }
+// (25 dic) attorno a TON 618, per 12 anni luce, niente stelle generate: lì c'è solo lui col suo disco di gas (e così, finché
+// gli stai vicino, il sistema in cui sei resta il suo)
+const VUOTO_TON = (function(){ const g = GALASSIE.find(q => q.corto === 'TON 618'); return g ? [g.c[0], g.c[1], g.c[2], 12] : null; })();
 function generaCella(l, i, j, k){
   const L = LATI_CELLA[l], rnd = generatore(hash3(i, j, k) + 777 * l + 1);
   rnd(); rnd();
@@ -2741,6 +2770,7 @@ function generaCella(l, i, j, k){
     // vicino al Sole ci sono solo le stelle vere, e nel cielo della Terra niente stelle inventate più luminose della magnitudine 1,5
     const dS = Math.hypot(x - SOLE_G[0], y - SOLE_G[1], z - SOLE_G[2]);
     if (dS < 4 || 4.83 - 2.5 * Math.log10(lm) + 5 * Math.log10(dS / 32.6156) < 1.5) continue;
+    if (VUOTO_TON && Math.abs(y - VUOTO_TON[1]) < VUOTO_TON[3] && Math.hypot(x - VUOTO_TON[0], y - VUOTO_TON[1], z - VUOTO_TON[2]) < VUOTO_TON[3]) continue;
     G[3*m] = x; G[3*m+1] = y; G[3*m+2] = z; lum[m] = lm; tipo[m] = T.n; f[m] = ff; m++;
   }
   if (ga){
@@ -6376,6 +6406,7 @@ const matCalcoloCielo = new THREE.ShaderMaterial({
 ${GLSL_GALASSIE}
 ${GLSL_FORME}
     vec3 viaLattea(vec3 d){
+      if (dot(pos, pos) > 2.5e17) return vec3(0.0);   // (25 dic) da più di 500 milioni di anni luce non si vede (e vicino a TON 618 questi conti non reggerebbero)
       // il tratto del raggio dentro la galassia (cilindro largo 140.000 anni luce e alto 24.000)
       float tIn = 0.0, tOut = 1e9;
       float a = dot(d.xz, d.xz), b = 2.0 * dot(pos.xz, d.xz), c = dot(pos.xz, pos.xz) - 4.9e9;
@@ -6494,6 +6525,7 @@ function aggiornaCieloLontano(){
     if (!luceCieloSole) luceCieloSole = luceMediaCielo(typeof SOLE_G !== 'undefined' ? SOLE_G : [-26000, 65, 0]);
     matCalcoloCielo.uniforms.esposizione.value = 0.5 * Math.min(1, Math.pow(luceCieloSole / Math.max(1e-9, luceMediaCielo(G)), 0.85));
     matCalcoloCielo.uniforms.pos.value.set(G[0], G[1], G[2]);
+    galassieRelative(G);   // (25 dic)
     matCalcoloCielo.uniforms.passi.value = passi;
   }
   const rt = c.rt[1 - c.quale], h = c.H / STRISCE;
@@ -6765,6 +6797,7 @@ let mappaGalAperta = false;
   // distanze: metri, km, milioni e miliardi di km, anni luce
   function distTesto(m){
     const ly = m / D.LY;
+    if (ly >= 1e9) return numero(ly / 1e9, ly < 1e10 ? 2 : 1) + ' miliardi di anni luce';   // (25 dic) fino a TON 618
     if (ly >= 0.1) return numero(ly, ly < 10 ? 1 : 0) + (ly >= 0.95 && ly < 1.05 ? ' anno luce' : ' anni luce');
     if (m < 1000) return Math.round(m) + ' m';
     if (m < 1e9) return numero(m / 1000, 0) + ' km';
@@ -6919,7 +6952,7 @@ let mappaGalAperta = false;
   }
   function limitaVista(){
     vista.w = limita(vista.w, W_MIN, W_MAX_MAPPA);
-    vista.x = limita(vista.x, -8e7, 8e7); vista.z = limita(vista.z, -8e7, 8e7);
+    vista.x = limita(vista.x, -2.5e9, 2.5e9); vista.z = limita(vista.z, -2.5e9, 2.5e9);   // (25 dic) fino a TON 618 (prima 8e7)
     kpx = LW / vista.w;
   }
 
@@ -7162,7 +7195,7 @@ let mappaGalAperta = false;
 
   // ---------- Stelle famose, Sole e centro della galassia ----------
   const PULSANTI = ['Proxima Centauri', 'Alfa Centauri', 'Stella di Barnard', 'Sirio', 'Procione', 'Tau Ceti', 'Altair', 'Vega',
-    'Polluce', 'Arturo', 'Aldebaran', 'Stella Polare', 'Canopo', 'Spica', 'Betelgeuse', 'Antares', 'Rigel', 'Deneb', 'Sagittarius A*'];
+    'Polluce', 'Arturo', 'Aldebaran', 'Stella Polare', 'Canopo', 'Spica', 'Betelgeuse', 'Antares', 'Rigel', 'Deneb', 'Sagittarius A*', 'TON 618'];
   function preparaFamose(){
     const box = el.querySelector('#mgFamose');
     box.innerHTML = '';
@@ -7177,11 +7210,13 @@ let mappaGalAperta = false;
   }
   function disegnaFamose(){
     const etFamose = vista.w < 9000;
+    const qSu = typeof quasarSuMappa === 'function' ? quasarSuMappa({g, kpx, quadro, w: vista.w, LW, LH, pxG, etichetta, eMeta}) : null;   // (25 dic) TON 618: nebulosa, getti, disco
     for (const s of D.famose){
       const [px, py] = pxG(s.G);
       if (px < -20 || py < -20 || px > LW + 20 || py > LH + 20) continue;
       if (s.buco){
         const rv = s.raggio / D.LY * kpx, rp = Math.max(5, rv);
+        if (qSu && s === qSu.s){ punti.push({x: px, y: py, rp: qSu.rp, o: s, st: s, t: 'stella', famosa: true}); continue; }
         g.fillStyle = '#000'; g.strokeStyle = '#ffa850'; g.lineWidth = Math.max(2, rp * 0.25);
         g.beginPath(); g.arc(px, py, rp, 0, 7); g.fill(); g.stroke(); g.lineWidth = 1;
         punti.push({x: px, y: py, rp, o: s, st: s, t: 'stella', famosa: true});
@@ -7411,7 +7446,17 @@ let mappaGalAperta = false;
   // posizione sulla mappa (anni luce: [X, Z]) di te, di una stella, di un pianeta o di una luna
   function suMappa(o, st){
     if (o === 'tu'){
-      if (!nelSistemaSolare){ loc(tuG); return [locTmp[0], locTmp[2]]; }
+      if (!nelSistemaSolare){
+        // (25 dic) lontanissimo (TON 618 è a 10 miliardi di anni luce) le coordinate assolute "saltano" di milioni di km:
+        // la tua posizione si conta dalla stella del sistema in cui sei, che sulla mappa sta nel punto giusto
+        const sq = leggi(() => sistema && sistema.G && !sistema.sole ? sistema : null);
+        if (sq){
+          vTu.copy(pos).sub(D.mondoDaG(sq.G, vTmp)).applyQuaternion(qInv.copy(qF).invert()).divideScalar(D.LY);
+          const Q = quadro, a = loc(sq.G);
+          return [a[0] + vTu.x * Q.su[0] + vTu.y * Q.su[1] + vTu.z * Q.su[2], a[2] + vTu.x * Q.dx[0] + vTu.y * Q.dx[1] + vTu.z * Q.dx[2]];
+        }
+        loc(tuG); return [locTmp[0], locTmp[2]];
+      }
       vTu.copy(pos).applyQuaternion(qInv.copy(qMondo).invert()).sub(SOLE.l);    // come nella mappa M
       return dalVL(D.SOLE_G[0] - vTu.z / D.LY, D.SOLE_G[2] + vTu.x / D.LY);
     }
@@ -7550,7 +7595,7 @@ let mappaGalAperta = false;
   function disegnaScala(){
     const ly = 130 / kpx;
     let val, testo, px;
-    if (ly >= 0.5){ val = bello(ly); px = val * kpx; testo = numero(val, 0) + (val === 1 ? ' anno luce' : ' anni luce'); }
+    if (ly >= 0.5){ val = bello(ly); px = val * kpx; testo = val >= 1e9 ? numero(val / 1e9, 0) + (val < 2e9 ? ' miliardo' : ' miliardi') + ' di anni luce' : numero(val, 0) + (val === 1 ? ' anno luce' : ' anni luce'); }
     else {
       const km = ly * D.LY / 1000;
       const [u, nome] = km >= 1e9 ? [1e9, ' miliardi di km'] : km >= 1e6 ? [1e6, ' milioni di km'] : [1, ' km'];
@@ -7566,7 +7611,7 @@ let mappaGalAperta = false;
   // ---------- Altre galassie (24 dic) ----------
   // Da lontano ogni galassia è un'immagine (la sua luce vista dall'alto, come la Via Lattea); da vicino compaiono
   // le sue stelle vere. Clic = destinazione (una stella della galassia), doppio clic = vai a vederla.
-  const W_MAX_MAPPA = 1.5e8;               // fino a M87, a 53 milioni di anni luce
+  const W_MAX_MAPPA = 6e9;                 // (25 dic) fino a TON 618; prima 1.5e8, fino a M87 a 53 milioni di anni luce
   const spriteGal = new Map();
   // (25 dic) le immagini si calcolano poco per volta (qualche millesimo di secondo per disegno): con tante galassie la mappa
   // non si blocca più. Finché un'immagine non è pronta immagineGalassia dà null e la galassia è una macchia di luce.
@@ -7669,7 +7714,7 @@ let mappaGalAperta = false;
     // il titolo del pannello: in che galassia si guarda
     const cG = glob(vista.x, vista.y, vista.z);
     const gc = vista.w > 300000 ? null : galassiaDi(cG) || GALASSIE.find(q => Math.hypot(q.c[0] - cG[0], q.c[2] - cG[2]) < q.rb && vista.w < q.R * 6);
-    const tit = quadro.gx ? quadro.gx.corto : vista.w > 300000 ? 'Galassie vicine' : gc ? gc.corto : 'Via Lattea';
+    const tit = quadro.gx ? quadro.gx.corto : vista.w > 4e8 ? 'Universo lontano' : vista.w > 300000 ? 'Galassie vicine' : gc ? gc.corto : 'Via Lattea';
     const h = el.querySelector('#mgLato h2'); if (h.textContent !== tit) h.textContent = tit;
     const bVL = el.querySelector('#mgVL'); if (bVL) bVL.style.display = quadro.gx ? '' : 'none';
     const bT = el.querySelector('#mgTutta'), tT = quadro.gx ? 'Tutta la galassia (' + quadro.gx.corto + ')' : 'Tutta la galassia';
@@ -7686,7 +7731,7 @@ let mappaGalAperta = false;
     const st = ingressoGalassia(gx);
     if (!st) return;
     obiettivo = destinazione(st, st);
-    obiettivo.nome = st.nome + ' (' + gx.corto + ')';
+    if (gx.quasar !== st) obiettivo.nome = st.nome + ' (' + gx.corto + ')';   // (25 dic) la galassia di TON 618: la destinazione è proprio lui
     vista.y = loc(st.G)[1];
     aggiornaPannello(); richiedi();
   }
@@ -7917,7 +7962,7 @@ let mappaGalAperta = false;
       return Math.max(...lune.map(c => c.dist)) * 2.8 / D.LY;
     }
     if (o === st){
-      if (st.buco) return 0.002;
+      if (st.buco) return st.quasar ? 300 * st.raggio / D.LY : Math.max(0.002, 40 * st.raggio / D.LY);   // (25 dic) i buchi neri più grandi (M87*, TON 618) non stavano nella vista
       if (typeof compagneDi === 'function' && compagneDi(st).length) return limita(estensioneUA(st) * UA_LY() * 2.4, 1e-6, 0.5);   // (25 dic) con le stelle compagne
       const p = D.pianetiDi(st).filter(c => !c.padreN);
       return p.length ? limita(p[p.length - 1].aUA * UA_LY() * 2.8, 1e-6, 0.05) : 4e-4;    // anche i sistemi piccolissimi delle nane rosse
@@ -8109,8 +8154,10 @@ const teletrasporto = (function(){
     if (_d.lengthSq() < 1e-6 || !isFinite(_d.x)) _d.set(1, 0, 0);
     _d.normalize();
     _u.set(0, 1, 0).applyQuaternion(qCorpo(c));   // un po' sopra l'equatore, così si vede anche dove fa notte
+    const qs = eStella && c.eStella && c.eStella.quasar ? quasarTon : null;   // (25 dic) TON 618: di fianco al disco, con i getti in verticale
+    if (qs) qs.arrivo(_d, _u);
     _d.addScaledVector(_u, 0.35).normalize();
-    const dist = c.raggio * (eStella ? 3 : 1.8);
+    const dist = c.raggio * (qs ? qs.DIST_ARRIVO : eStella ? 3 : 1.8);
     pos.copy(c.w).addScaledVector(_d, dist);
     // in volo, fermo, guardando il centro del corpo
     volo = true; aTerra = false; velSu = 0; velV.set(0, 0, 0);
@@ -12083,6 +12130,7 @@ const schedaCorpo = (function(){
       riga(r, 'Buco nero al centro', o.buco ? `${esc(o.buco.nome)}, ${grande(o.buco.massa)} di volte il Sole` : null);
       riga(r, 'Sistemi solari', grande(o.N) + ' (ogni stella è un sistema)');
     } else if (x.tipo === 'buco'){
+      if (o.quasar && typeof datiQuasar === 'function') return datiQuasar(o);   // (25 dic) TON 618
       tipo = 'buco nero gigante'; nota = o.descr || '';
       riga(r, 'Massa', grande(o.massa) + ' di volte il Sole');
       riga(r, 'Orizzonte degli eventi', 'diametro ' + kmTesto(2 * o.raggio / 1000));
@@ -12448,13 +12496,17 @@ const schedaCorpo = (function(){
     const o = x.o;
     let r;
     if (x.tipo === 'galassia') r = costruisciGalassia(o);
-    else if (x.tipo === 'buco') r = costruisciBuco();
+    else if (x.tipo === 'buco'){   // (25 dic) TON 618 ha il suo modello: lo stesso che si vede nel gioco
+      const mq = o.quasar && typeof modelloQuasar === 'function' ? modelloQuasar() : null;
+      if (mq){ r = mq; perno = mq.perno; } else r = costruisciBuco();
+    }
     else if (x.tipo === 'stella') r = costruisciStella(o.col, hashStr(o.id || o.nome));
     else if (x.tipo === 'solare' && o.sole) r = costruisciStella([1, 0.86, 0.55], 77);
     else r = costruisciPianeta(o, x.tipo === 'solare');
     gruppo = r.g; scena.add(gruppo);
     incl = r.inclina !== undefined ? r.inclina : 0.25; alza = 0; giro = 0;
     autoV = x.tipo === 'galassia' ? 0.12 : x.tipo === 'buco' ? 0.5 : 0.3;
+    if (r.autoV !== undefined) autoV = r.autoV;
     cam.userData.d = r.est * 1.15 / Math.sin(cam.fov * GRADI / 2);
   }
   function misura(){
@@ -13538,8 +13590,9 @@ const ricerca = (function(){
     if (st.sole) return lista;
     const al = (ALIAS[st.nome] || []).slice();
     if (st.buco) al.push('buco nero', 'buco nero ' + st.nome);
+    if (st.quasar) al.push('quasar', 'quasar ' + st.nome, 'ton618', 'tonantzintla 618');   // (25 dic) TON 618
     if (st.dieci) al.push(...ALIAS_DIECI);
-    lista.push(voce(st.nome, st.buco ? 'buco' : 'stella', st, st, rango + (st.dieci ? 30 : 0), al));
+    lista.push(voce(st.nome, st.buco ? 'buco' : 'stella', st, st, rango + (st.dieci ? 30 : 0) + (st.quasar ? 12 : 0), al));   // (TON 618: prima lui, poi la sua galassia)
     compagne(st).forEach((k, i) => { if (k && k.nome) lista.push(voce(k.nome, 'compagna', k, st, rango + (st.dieci ? 20 : 0) - i * 0.01)); });
     for (const p of pianetiSicuri(st)) if (p && p.nome) lista.push(voce(p.nome, p.padreN || p.padreC ? 'luna' : 'pianeta', p, st, rango - 4));
     return lista;
@@ -13671,7 +13724,7 @@ const ricerca = (function(){
     else if (e.tipo === 'compagna') t = 'stella di ' + e.st.nome + (e.o.descr ? ', ' + e.o.descr : '');
     else if (e.o === e.st){
       const n = e.st.buco ? 1 : 1 + compagne(e.st).length, tipi = n > 1 ? tipiDi(e.st) : '';
-      t = (e.st.dieci ? '10 stelle in 5 coppie' : e.st.buco ? 'buco nero' : n > 1 ? nomeMultiplo(n) + (tipi ? ': ' + tipi : '') : (e.st.descr || 'stella')) + ' · ' + galCorto(e.st.G);
+      t = (e.st.dieci ? '10 stelle in 5 coppie' : e.st.buco ? (e.st.quasar ? 'quasar (buco nero gigante)' : 'buco nero') : n > 1 ? nomeMultiplo(n) + (tipi ? ': ' + tipi : '') : (e.st.descr || 'stella')) + ' · ' + galCorto(e.st.G);
     }
     else if (e.tipo === 'luna') t = 'luna di ' + (e.o.padreN || (e.o.padreC && e.o.padreC.nome) || '');
     else t = (NOMI_TIPO_PIANETA[e.o.tipo] || 'pianeta') + ' di ' + ((e.o.padreS && e.o.padreS.nome) || e.st.nome);
@@ -13692,7 +13745,7 @@ const ricerca = (function(){
     if (e.tipo === 'galassia'){
       if (!e.gx) return SOLE;
       const s = ingressoGalassia(e.gx); if (!s) return null;
-      const d = destinazioneSistema(s, s); d.nome = s.nome + ' (' + e.gx.corto + ')'; return d;
+      const d = destinazioneSistema(s, s); if (e.gx.quasar !== s) d.nome = s.nome + ' (' + e.gx.corto + ')'; return d;   // (25 dic) la galassia di TON 618: la destinazione è proprio lui
     }
     if (CORPI.includes(o)) return o;
     if (st.sole) return SOLE;
@@ -15148,6 +15201,502 @@ float eNoise(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * 
 })();
 window.eventiCielo = eventiCielo;
 // ==== EVENTI NEL CIELO FINE ====
+// ==== TON 618 INIZIO ====
+// ---------- TON 618 (25 dic): il quasar con uno dei buchi neri più grandi che si conoscano ----------
+// Dati veri (Wikipedia inglese "TON 618"; Ge e altri 2019, Shemmer e altri 2004, Li e altri 2021; riletti il 25 dic 2026):
+//   posizione AR 12h 28m 24,97s, dec +31° 28' 37,7" (Cani da Caccia, al confine con la Chioma di Berenice), spostamento verso il rosso
+//   z = 2,219: la luce che vediamo ha viaggiato 10,8 miliardi di anni (oggi, con l'universo che si è allargato, è a 18,2 miliardi di
+//   anni luce); massa 40,7 miliardi di Soli (stima più vecchia: 66), raggio dell'orizzonte 1,2e14 m = 803 volte la distanza Terra-Sole;
+//   luminosità 4e40 W = 140 mila miliardi di Soli, magnitudine assoluta -30,7, dalla Terra 15,9; attorno una nebulosa di gas
+//   (Lyman-alfa) larga almeno 330.000 anni luce; getti visti con i radiotelescopi; scoperto nel 1957, capito che è un quasar nel 1970.
+// Nel gioco:
+//   - sta nella lista GALASSIE (riga "Galassia di TON 618": la galassia che lo ospita esiste ma non si riesce a vedere, quindi forma e
+//     numero di stelle sono una stima) e il suo buco nero è la stella famosa 'BHTON 618' (st.quasar = i dati qui sotto);
+//   - qui: come si vede (buco nero, ombra, anello di luce, disco di gas che gira con la luce piegata dalla gravità, getti), la sua
+//     luce nel cielo da lontano, il disegno nelle mappe G e M, i dati e il modellino della scheda 3D, l'arrivo col teletrasporto.
+// Stimati per il gioco (non si conoscono): direzione dei getti (35° dalla linea verso di noi), lunghezza dei getti (120.000 anni
+// luce), larghezza del disco (60 raggi del buco), galassia ospite.
+// Per gli altri pezzi del gioco: quasarTon = {stella, galassia, dati, asse, crea(), ...}; quasarSuMappa(), datiQuasar(), modelloQuasar().
+const quasarTon = (function(){
+  const st = typeof famosePerId !== 'undefined' ? famosePerId.get('BHTON 618') : null;
+  if (!st || !st.galassia) return null;
+  const gx = st.galassia;
+  const DATI = {massa: 4.07e10, massaVecchia: 6.6e10, z: 2.219, luce: 1.08e10, oggi: 1.82e10, lum: 1.4e14, watt: 4e40, magAss: -30.7, magApp: 15.9,
+                nebulosa: 330000, gas: 1e11, scoperta: 1957, capito: 1970};
+  const RIN = 3, ROUT = 60, R_OMBRA = 2.6;               // in raggi del buco: bordo interno ed esterno del disco, ombra del buco
+  const GETTO_AL = 120000, L_GETTO = GETTO_AL * LY / st.raggio;   // lunghezza di ogni getto: anni luce, e in raggi del buco
+  st.quasar = DATI; st.col = [0.8, 0.88, 1];   // (come puntino del cielo resta debole come gli altri buchi neri: la sua luce vera la disegna il bagliore qui sotto)
+  st.descr = 'quasar: uno dei buchi neri più grandi che si conoscano';
+  st._zona = 400 * st.raggio;            // "il sistema" di TON 618: fino a 5 anni luce dal buco (il disco di gas e quello che gli sta attorno)
+  gx.ingresso = st; gx.quasar = st;      // scegliendo la sua galassia la destinazione è lui
+
+  // l'asse dei getti (e del disco), in coordinate della galassia: a 35° dalla linea che va da lui a noi (è un quasar "visto di
+  // tre quarti": se il getto puntasse dritto verso di noi sarebbe un blazar)
+  const versoNoi = new THREE.Vector3(SOLE_G[0] - st.G[0], SOLE_G[1] - st.G[1], SOLE_G[2] - st.G[2]).normalize();
+  const fianco = new THREE.Vector3().crossVectors(versoNoi, new THREE.Vector3(0, 1, 0)).normalize();
+  const asse = versoNoi.clone().multiplyScalar(Math.cos(35 * GRADI)).addScaledVector(fianco, Math.sin(35 * GRADI)).normalize();
+  const qAsse = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), asse);
+
+  // ---------- com'è fatto (lo stesso disegno nel gioco e nella scheda 3D) ----------
+  // Non è un oggetto 3D fatto di triangoli: a quelle misure (un raggio di 120 mila miliardi di metri, getti lunghi 120.000 anni
+  // luce) i conti della scheda video non reggono. È un velo steso su tutto lo schermo, dietro a ogni altra cosa: per ogni puntino
+  // dello schermo si segue il raggio di luce che ci arriva e si guarda che cosa incontra. Le misure sono in raggi del buco nero
+  // (y = asse dei getti, il disco è nel piano x-z):
+  //   - se passa a meno di 2,6 raggi dal centro il buco se lo prende: nero (è l'"ombra" del buco, più grande del buco stesso);
+  //   - la gravità piega il raggio verso il buco, tanto più quanto gli passa vicino: per questo la metà del disco che sta dietro
+  //     al buco non resta nascosta ma appare sollevata sopra l'ombra (e, più sottile, anche sotto), con un anello di luce attorno;
+  //   - il disco di gas: bianco-azzurro e abbagliante vicino al buco, poi giallo, arancione, rosso scuro; gira (più in fretta
+  //     verso il centro) e il lato che ti viene incontro è più luminoso e azzurro (effetto Doppler);
+  //   - i due getti lungo l'asse, più luminosi vicino al buco, con nodi che scorrono verso fuori;
+  //   - un bagliore attorno: da lontano è lui che si vede, come una stella abbagliante.
+  let datiRumore = null;
+  function rumore(){   // immagine di rumore morbido che si ripete: rosso = macchie larghe, verde = grana fine (i conti si fanno una volta sola)
+    const S = 256;
+    if (!datiRumore){
+      const a = rumoreTile(S, [4, 8, 16, 32, 64], generatore(618)), b = rumoreTile(S, [16, 32, 64, 128], generatore(6180));
+      datiRumore = new Uint8Array(S * S * 4);
+      for (let i = 0; i < S * S; i++){ datiRumore[i * 4] = 255 * a[i]; datiRumore[i * 4 + 1] = 255 * b[i]; datiRumore[i * 4 + 2] = 0; datiRumore[i * 4 + 3] = 255; }
+    }
+    const t = new THREE.DataTexture(datiRumore, S, S, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
+    return t;
+  }
+  const FRAG = `
+    #define RIN ${RIN.toFixed(1)}
+    #define BC 2.598
+    #define CICLO 36.0
+    varying vec2 vN;
+    uniform vec3 uCam; uniform vec3 uDir; uniform vec3 uX; uniform vec3 uY; uniform vec3 uZ; uniform vec2 uTan; uniform float uDist; uniform float uPix;
+    uniform sampler2D uRum; uniform float uT; uniform float uOut; uniform float uLj; uniform float uLh;
+    uniform float uForza; uniform float uGetti; uniform float uDisco; uniform vec3 uAl;
+    vec3 rampa(float r){
+      float x = clamp((r - RIN) / (uOut - RIN), 0.0, 1.0);
+      vec3 c = mix(vec3(0.70, 0.85, 1.0) * 2.3, vec3(1.0, 0.96, 0.88) * 1.45, smoothstep(0.0, 0.09, x));
+      c = mix(c, vec3(1.0, 0.74, 0.40) * 0.9, smoothstep(0.07, 0.27, x));
+      c = mix(c, vec3(0.95, 0.42, 0.16) * 0.42, smoothstep(0.22, 0.56, x));
+      c = mix(c, vec3(0.55, 0.14, 0.05) * 0.16, smoothstep(0.5, 0.86, x));
+      return c * smoothstep(RIN - 0.1, RIN + 0.5, r) * (1.0 - smoothstep(0.8, 1.0, x));
+    }
+    // il gas del disco nel punto p, visto da chi sta nella direzione "occhio"; piede = quanto è grande lì un puntino dello schermo
+    vec3 disco(vec3 p, vec3 occhio, float piede){
+      float r = length(p.xz), th = atan(p.z, p.x), lr = log(r);
+      float w = 0.5 * pow(RIN / r, 1.5);
+      float c1 = fract(uT / CICLO), c2 = fract(uT / CICLO + 0.5);
+      float base = th - uT * 0.05235988;                      // tutto il disco fa un giro ogni due minuti...
+      float a1 = base - w * (c1 - 0.5) * CICLO, a2 = base - w * (c2 - 0.5) * CICLO;   // ...e dentro gira più in fretta (due strati che si danno il cambio)
+      float n1 = texture2D(uRum, vec2(a1 * 0.4774648 + lr * 0.6, lr * 2.3)).r;
+      float n2 = texture2D(uRum, vec2(a2 * 0.4774648 + lr * 0.6 + 0.37, lr * 2.3 + 0.21)).r;
+      float n = mix(n2, n1, 1.0 - abs(2.0 * c1 - 1.0));
+      float fine = texture2D(uRum, vec2(base * 0.9549297 + lr * 1.3, lr * 7.0)).g;
+      float q = piede / r;                                    // da lontano i particolari più piccoli di un puntino si spengono (niente sfarfallio)
+      n = mix(0.45, n, 1.0 - smoothstep(0.06, 0.3, q)); fine = mix(0.5, fine, 1.0 - smoothstep(0.012, 0.06, q));
+      vec3 c = rampa(r) * (0.42 + 1.2 * n * n + 0.36 * fine);
+      vec3 tang = vec3(-p.z, 0.0, p.x) / r;
+      float beta = min(0.5, sqrt(0.5 / r));
+      float dop = pow(1.0 / (1.0 - beta * dot(tang, occhio)), 3.0);
+      c *= mix(1.0, clamp(dop, 0.15, 4.0), 0.75);
+      c *= mix(vec3(1.0), mix(vec3(1.12, 0.93, 0.78), vec3(0.86, 0.95, 1.15), step(1.0, dop)), clamp(abs(dop - 1.0) * 0.6, 0.0, 0.6));
+      return c;
+    }
+    vec3 ginocchio(vec3 c){   // le luci fortissime non diventano una macchia bianca piatta: si schiacciano piano e tengono il loro colore
+      float L = max(c.r, max(c.g, c.b));
+      return L <= 0.55 ? c : c * ((0.55 + 0.62 * (1.0 - exp(-(L - 0.55) / 0.62))) / L);
+    }
+    void main(){
+      vec3 d = normalize(uZ + vN.x * uTan.x * uX + vN.y * uTan.y * uY);      // il raggio di questo puntino dello schermo
+      float mu = -dot(d, uDir), sinT = length(cross(uDir, d));
+      float b = uDist * sinT, tc = uDist * mu;       // quanto passa lontano dal centro, e dopo quanta strada (negativo: il buco è alle spalle)
+      vec3 col = vec3(0.0); float alfa = 0.0;
+      float tD = -1.0, copre = 0.0;                  // dove il raggio tocca il disco e quanto il disco nasconde quello che ha dietro
+      float visto = 1.0;                             // quanto è grande l'ombra rispetto a un puntino dello schermo (da lontano sparisce)
+      // 1) il disco e l'ombra del buco (solo finché si distinguono)
+      if (uDisco > 0.0){
+        vec3 luce = vec3(0.0);
+        float tp = abs(d.y) > 1e-6 ? -uCam.y / d.y : -1.0;
+        if (tp > 0.0 && (tc <= 0.0 || tp < tc)){                             // il raggio tocca il disco prima di passare accanto al buco
+          vec3 p = uCam + d * tp; float r = length(p.xz);
+          if (r > RIN - 0.1 && r < uOut){ luce = disco(p, -d, uPix * tp); tD = tp; }
+        }
+        if (tc > 0.0){
+          float sf = max(0.02, uPix * tc);                                   // bordo dell'ombra morbido quanto un puntino
+          visto = min(1.0, BC / sf); visto *= visto;
+          float ombra = 1.0 - smoothstep(BC - sf, BC + sf, b);
+          if (tD < 0.0 && ombra < 1.0){
+            // la gravità piega il raggio verso il buco: di un angolo che cresce quando passa vicino (2/b da lontano, senza fine a 2,6 raggi)
+            vec3 pc = uCam + d * tc, n = pc / max(b, 1e-3);
+            float a = min(2.9, -0.7698 * log(max(1e-3, 1.0 - BC / b)));
+            vec3 d2 = d * cos(a) - n * sin(a);
+            float t2 = abs(d2.y) > 1e-6 ? -pc.y / d2.y : -1.0;
+            if (t2 > 0.0){
+              vec3 p2 = pc + d2 * t2; float r2 = length(p2.xz);
+              if (r2 > RIN - 0.1 && r2 < uOut){ luce = disco(p2, -d2, uPix * (tc + t2)); tD = tc + t2; }
+            }
+            float la = max(0.07, 0.8 * sf), an = (b - 2.68) / la;
+            luce += vec3(1.0, 0.92, 0.78) * (1.3 * 0.07 / la) * exp(-an * an);   // l'anello di luce che ha fatto il giro attorno al buco
+            luce *= 1.0 - ombra;
+          }
+          alfa = ombra * visto;
+        }
+        luce = ginocchio(luce) * uDisco;
+        copre = clamp(max(luce.r, max(luce.g, luce.b)) * 1.6, 0.0, 0.9);     // il gas fitto nasconde le stelle (e il getto) che ha dietro
+        alfa = max(alfa * uDisco, copre);
+        col = luce;
+      }
+      // 2) i getti: il punto in cui il raggio passa più vicino all'asse
+      if (uGetti > 0.0){
+        vec3 getto = vec3(0.0);
+        float a2 = dot(d.xz, d.xz);
+        float ts = a2 > 1e-8 ? -dot(uCam.xz, d.xz) / a2 : 0.0;
+        float dietro = step(ts, 0.0); ts = max(ts, 0.0);                     // (dietro = quel punto è alle tue spalle: sei dentro o accanto al getto)
+        vec3 q = uCam + d * ts;
+        float h = abs(q.y), dl = length(q.xz);
+        if (h > 1.6 && h < uLj && !(tc > 0.0 && ts > tc && b < BC)){
+          float sg = max(0.36 * pow(h, 0.6), 0.02 * h);                      // stretto vicino al buco, poi un cono di poco più di un grado
+          float se = max(sg, 0.7 * uPix * ts);                               // mai più sottile di un puntino (da lontano resta una riga morbida)
+          float x = dl / se;
+          if (x < 2.4){
+            float lh = log(h) * 0.4342945;
+            float I = 0.42 * exp(-0.22 * (lh - 0.2)) * smoothstep(0.2, 0.6, lh) * (1.0 - smoothstep(uLh - 0.3, uLh, lh)) * (sg / se);
+            float n = texture2D(uRum, vec2(lh * 0.37 + 0.11 * sign(q.y), lh * 0.9 - uT * 0.03)).r;
+            float lungo = mix(min(2.2, 1.0 / max(sqrt(a2), 1e-3)), 0.35, dietro);   // guardandolo d'infilata se ne attraversa di più
+            getto = mix(vec3(0.86, 0.93, 1.0), vec3(0.42, 0.6, 1.0), smoothstep(0.5, 6.0, lh)) * (I * (0.45 + 1.2 * n * n) * exp(-1.7 * x * x) * lungo);
+            if (tD > 0.0 && ts > tD) getto *= 1.0 - copre / 0.9;             // il pezzo di getto che sta dietro al disco non si vede
+          }
+        }
+        // in fondo a ogni getto una nuvola larga e debole (dove il getto si ferma contro il gas che c'è tra le galassie)
+        for (int k = 0; k < 2; k++){
+          vec3 e = vec3(0.0, k == 0 ? 0.82 * uLj : -0.82 * uLj, 0.0) - uCam;
+          float te = dot(e, d);
+          vec3 fuori = te > 0.0 ? e - d * te : e;
+          float m = dot(fuori, fuori) / (0.0121 * uLj * uLj);
+          if (m < 6.0) getto += vec3(0.45, 0.55, 1.0) * (0.09 * exp(-m));
+        }
+        col += getto * uGetti;
+      }
+      // 3) il bagliore: attorno al disco da vicino, tutta la sua luce da lontano
+      if (mu > 0.0 && uAl.y > 0.0){
+        float q = sinT * sinT * uAl.x;
+        float g = uAl.y / pow(1.0 + q, 1.5) + uAl.z * exp(-q * 40.0);
+        if (uDisco > 0.0) g *= mix(1.0, smoothstep(BC, BC + 3.0, b), uDisco * visto);   // mai sopra l'ombra
+        col += vec3(0.74, 0.85, 1.0) * g;
+      }
+      col *= uForza;
+      if (max(col.r, max(col.g, col.b)) < 0.003 && alfa < 0.004) discard;
+      gl_FragColor = vec4(col, alfa);
+    }`;
+  function crea(o){   // o = {rOut: raggio del disco, lGetto: lunghezza dei getti} (raggi del buco)
+    const rOut = o.rOut || ROUT, lGetto = o.lGetto || L_GETTO, tex = rumore();
+    const u = {uCam: {value: new THREE.Vector3(100, 30, 0)}, uDir: {value: new THREE.Vector3(1, 0, 0)}, uDist: {value: 100},
+               uX: {value: new THREE.Vector3(1, 0, 0)}, uY: {value: new THREE.Vector3(0, 1, 0)}, uZ: {value: new THREE.Vector3(0, 0, -1)},
+               uTan: {value: new THREE.Vector2(1, 1)}, uPix: {value: 0.001}, uT: {value: 0}, uRum: {value: tex}, uOut: {value: rOut},
+               uLj: {value: lGetto}, uLh: {value: Math.log10(lGetto)}, uForza: {value: 1}, uGetti: {value: 1}, uDisco: {value: 1},
+               uAl: {value: new THREE.Vector3(1 / (0.06 * 0.06), 0.2, 0)}};
+    // "telaio" = dove sta il buco e com'è girato (posizione, rotazione, scala = quanto vale un raggio del buco)
+    const telaio = new THREE.Group(), geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));   // un triangolo che copre tutto lo schermo
+    const velo = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+      uniforms: u, fragmentShader: FRAG,
+      vertexShader: 'varying vec2 vN; void main(){ vN = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      // la luce si somma a quello che c'è dietro; dove c'è l'ombra del buco (alfa 1) quello che c'è dietro sparisce
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, depthTest: false, depthWrite: false}));
+    velo.frustumCulled = false; velo.renderOrder = -1.5;      // dopo il cielo e le stelle (-3, -2), prima di tutto il resto
+    velo.userData.via = [tex];
+    const mInv = new THREE.Matrix4(), camL = new THREE.Vector3();
+    velo.onBeforeRender = function(rend, sc, cam){   // da dove e come guarda questa telecamera, nelle misure del buco
+      mInv.copy(telaio.matrixWorld).invert();
+      const e = cam.matrixWorld.elements, p = cam.projectionMatrix.elements;
+      camL.set(e[12], e[13], e[14]).applyMatrix4(mInv);
+      const D = camL.length() || 1;
+      u.uCam.value.copy(camL); u.uDist.value = D; u.uDir.value.copy(camL).divideScalar(D);
+      u.uX.value.set(e[0], e[1], e[2]).transformDirection(mInv);
+      u.uY.value.set(e[4], e[5], e[6]).transformDirection(mInv);
+      u.uZ.value.set(-e[8], -e[9], -e[10]).transformDirection(mInv);
+      u.uTan.value.set(1 / p[0], 1 / p[5]);
+      const rt = rend.getRenderTarget();
+      u.uPix.value = 2 / (p[5] * (rt ? rt.height : rend.domElement.height));
+      u.uT.value = (performance.now() / 1000) % 7200;
+    };
+    telaio.add(velo);
+    return {gruppo: telaio, velo, u, rOut, lGetto};
+  }
+
+  // ---------- nel gioco: sempre lì dov'è davvero, anche quando la stella più vicina a te è un'altra ----------
+  // Si vede da qualunque punto della sua galassia (è così luminoso che da un suo pianeta si vede anche di giorno); più sei vicino
+  // più ti abbaglia: il cielo attorno si scurisce, come quando di giorno non si vedono le stelle.
+  const M = crea({});
+  M.gruppo.visible = false;
+  scene.add(M.gruppo);
+  const D_VEDI = 7e7 * LY;      // oltre 70 milioni di anni luce non si vede più a occhio nudo
+  const _c = new THREE.Vector3();
+  let kCielo = 1, kStelle = 1;
+  function aggiornaGioco(){
+    kCielo = kStelle = 1;
+    if (!inPartita){ M.gruppo.visible = false; return; }
+    mondoDaG(st.G, _c);
+    const d = _c.distanceTo(camera.position);
+    if (!(d < D_VEDI)){ M.gruppo.visible = false; return; }
+    M.gruppo.visible = true;
+    M.gruppo.position.copy(_c);
+    M.gruppo.quaternion.copy(qF).multiply(qAsse);
+    M.gruppo.scale.setScalar(st.raggio);
+    const dAl = d / LY, dR = d / st.raggio, fc = forzaCielo(), u = M.u, liscio = THREE.MathUtils.smoothstep;
+    u.uForza.value = 0.3 + 0.7 * fc;                                   // di giorno, dentro l'aria di un pianeta, è più debole...
+    // ...e i getti spariscono (anche da molto lontano); da fuori della galassia, dove il disco non abbaglia più, si vedono meglio
+    u.uGetti.value = fc * (1 - liscio(dAl, 2.5e5, 8.5e5)) * (1 + 1.2 * liscio(Math.log10(Math.max(1, dAl)), 2.5, 4.5));
+    u.uDisco.value = 1 - liscio(dR, 1e5, 3e5);                         // da lontano il disco è più piccolo di un puntino
+    // il bagliore: da vicino un velo attorno al centro del disco, da lontano una stella abbagliante (grande secondo la sua magnitudine vera)
+    const mag = 4.83 - 2.5 * Math.log10(DATI.lum) + 5 * Math.log10(Math.max(1e-3, dAl) / 32.6156);
+    const ang = Math.max(0.0015, Math.min(0.085, (5 - 2.4 * mag) / 900)), vicino = 1 - liscio(dR, 400, 6000);
+    const forza = Math.max(0, Math.min(1, (1.5 - mag) / 3)) * (0.35 + 0.65 * fc);
+    u.uAl.value.set(1 / (ang * ang), forza * (1 - 0.8 * vicino), forza * 1.6 * (1 - vicino));
+    // quanto ti abbaglia: da vicino il chiarore della galassia sparisce e le stelle si attenuano
+    const t = liscio(Math.log10(Math.max(1, dAl)), 0.9, 2.8);
+    kCielo = 0.05 + 0.95 * t; kStelle = 0.45 + 0.55 * t;
+  }
+  { const prima = renderizza; let rotto = false;
+    renderizza = function(){
+      if (!rotto){ try { aggiornaGioco(); } catch (e){ rotto = true; kCielo = kStelle = 1; M.gruppo.visible = false; console.error('TON 618', e); } }
+      prima.apply(this, arguments);
+    }; }
+  { const prima = aggiornaCieloLontano;
+    aggiornaCieloLontano = function(){ prima.apply(this, arguments); if (kCielo < 1) matCieloLontano.uniforms.forza.value *= kCielo; }; }
+  { const prima = aggiornaStelle;
+    aggiornaStelle = function(){ prima.apply(this, arguments); if (kStelle < 1) matStelle.uniforms.forza.value *= kStelle; }; }
+
+  // quando è lui la "stella" del sistema: niente anello arancione dei buchi neri normali (il disco è quello qui sopra), niente
+  // bagliore arancione, e la sua luce illumina forte (è il disco più luminoso che si conosca)
+  { const prima = corpoStella;
+    corpoStella = function(s){
+      const c = prima.apply(this, arguments);
+      if (s === st && c && c.mesh){
+        for (const f of c.mesh.children.slice()){
+          c.mesh.remove(f);
+          if (f.userData && f.userData.via) f.userData.via.forEach(x => x.dispose());
+          if (f.material) f.material.dispose();
+        }
+        c.mesh.material.colorWrite = false; c.mesh.material.depthWrite = false;   // e niente sfera nera: l'ombra del buco la disegna il velo qui sopra
+      }
+      return c;
+    }; }
+  { const prima = luciGalassia;
+    luciGalassia = function(){
+      prima.apply(this, arguments);
+      if (sistema === st){ bagliore.visible = false; sole.intensity = Math.min(1.25, sole.intensity * 2.6); }
+    }; }
+  // la prima volta che ci arrivi (col teletrasporto il suo messaggio "Teletrasportato vicino a..." copre questo: lo rimetto subito dopo)
+  { const prima = segnaVisitato;
+    const saluto = () => avviso('Sei arrivato a TON 618: un buco nero da 40,7 miliardi di Soli, a 10,8 miliardi di anni luce dalla Terra · sistemi visitati: ' + visitati.size.toLocaleString('it-IT'), 9000);
+    segnaVisitato = function(){
+      const gia = visitati.has(st.id);
+      prima.apply(this, arguments);
+      if (!gia && visitati.has(st.id)){ saluto(); setTimeout(() => { if (inPartita && sistema === st) saluto(); }, 4700); }
+    }; }
+  // le distanze in miliardi di anni luce (prima il gioco non arrivava così lontano)
+  { const prima = distanzaTesto;
+    distanzaTesto = function(m){ return m >= 1e9 * LY ? alTesto(m / LY) : prima.apply(this, arguments); }; }
+  // la mappa M quando sei da lui: il buco, il disco di gas e i getti visti dall'alto (come il resto della mappa), con le distanze
+  // schiacciate (logaritmo) fino a 500 raggi del buco, cioè 6 anni luce
+  { const prima = disegnaMappaSistema;
+    disegnaMappaSistema = function(){
+      prima.apply(this, arguments);
+      if (sistema !== st) return;
+      const lato = cvMappa.width, g = cvMappa.getContext('2d'), cx = lato / 2, cy = lato / 2, max = lato / 2 - 30, rs = st.raggio;
+      const sc = d => max * Math.log(1 + d / rs) / Math.log(501);
+      const l = Math.hypot(asse.x, asse.z) || 1, ux = asse.x / l, uy = asse.z / l, ang = Math.atan2(uy, ux), piatto = Math.max(0.2, Math.abs(asse.y));
+      g.save();
+      g.fillStyle = '#02040a'; g.fillRect(0, 0, lato, lato);
+      g.font = '13px Segoe UI, Arial'; g.textAlign = 'center';
+      // cerchi di riferimento: 1 e 5 anni luce dal centro
+      g.setLineDash([4, 6]); g.lineWidth = 1;
+      for (const al of [1, 5]){
+        const r = sc(al * LY);
+        g.strokeStyle = 'rgba(140,170,230,.3)'; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
+        g.fillStyle = 'rgba(160,185,235,.75)'; g.fillText(al === 1 ? '1 anno luce' : al + ' anni luce', cx - r * 0.707 - 4, cy - r * 0.707 - 5);
+      }
+      g.setLineDash([]);
+      g.globalCompositeOperation = 'lighter';
+      // i getti
+      for (const sg of [1, -1]){
+        const ra = sc(1.7 * rs), rz = max + 16, P = (r, w) => [cx + sg * ux * r - uy * w, cy + sg * uy * r + ux * w];
+        const gr = g.createLinearGradient(...P(ra, 0), ...P(rz, 0));
+        gr.addColorStop(0, 'rgba(205,228,255,.5)'); gr.addColorStop(0.5, 'rgba(140,180,255,.28)'); gr.addColorStop(1, 'rgba(100,140,255,.08)');
+        g.fillStyle = gr;
+        for (const f of [1, 0.55]){   // due fasci uno dentro l'altro: stretti vicino al buco, più larghi lontano
+          g.beginPath(); g.moveTo(...P(ra, 1.6 * f)); g.lineTo(...P(rz, 10 * f)); g.lineTo(...P(rz, -10 * f)); g.lineTo(...P(ra, -1.6 * f)); g.closePath(); g.fill();
+        }
+      }
+      // il disco di gas, dal bordo interno (3 raggi) a quello esterno (60): visto dall'alto è un po' schiacciato
+      g.save(); g.translate(cx, cy); g.rotate(ang); g.scale(piatto, 1);
+      { const r0 = sc(RIN * rs), r1 = sc(ROUT * rs), gr = g.createRadialGradient(0, 0, r0, 0, 0, r1);
+        gr.addColorStop(0, 'rgba(215,232,255,1)'); gr.addColorStop(0.12, 'rgba(255,244,222,.95)'); gr.addColorStop(0.35, 'rgba(255,190,105,.7)');
+        gr.addColorStop(0.7, 'rgba(235,105,40,.34)'); gr.addColorStop(1, 'rgba(140,35,12,0)');
+        g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r1, 0, 2 * Math.PI); g.moveTo(r0, 0); g.arc(0, 0, r0, 0, 2 * Math.PI, true); g.fill(); }
+      g.restore();
+      g.globalCompositeOperation = 'source-over';
+      // il buco: l'orizzonte degli eventi
+      const rb = sc(rs);
+      g.fillStyle = '#000'; g.beginPath(); g.arc(cx, cy, rb, 0, 7); g.fill();
+      g.strokeStyle = 'rgba(255,225,190,.9)'; g.lineWidth = 1.5; g.beginPath(); g.arc(cx, cy, rb, 0, 7); g.stroke();
+      if (obiettivo && obiettivo.gal === st){ g.strokeStyle = '#39b6ff'; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, rb + 7, 0, 7); g.stroke(); }
+      g.lineWidth = 1;
+      const scritta = (t, x, y, col) => { g.lineWidth = 3; g.lineJoin = 'round'; g.strokeStyle = 'rgba(0,0,0,.8)'; g.strokeText(t, x, y); g.fillStyle = col; g.fillText(t, x, y); g.lineWidth = 1; };
+      scritta(st.nome, cx, cy + 4, '#ffe9a8');
+      scritta('disco di gas', cx - uy * sc(20 * rs) * 0.9, cy + ux * sc(20 * rs) * 0.9 + 4, '#ffd9a8');
+      scritta('getto', cx + ux * (max - 40) + 30 * Math.abs(uy), cy + uy * (max - 40) + 4, '#a9c6ff');
+      scritta('getto', cx - ux * (max - 40) + 30 * Math.abs(uy), cy - uy * (max - 40) + 4, '#a9c6ff');
+      scritta('Attorno a TON 618 non ci sono pianeti: solo gas rovente', cx, lato - 9, '#9aa8c8');
+      // per cliccarlo: tutto il cerchio nero, non solo il centro
+      const centro = puntiMappa.find(p => p.x === cx && p.y === cy);
+      if (centro) for (let k = 0; k < 8; k++) puntiMappa.push({c: centro.c, x: cx + Math.cos(k * Math.PI / 4) * rb * 0.75, y: cy + Math.sin(k * Math.PI / 4) * rb * 0.75});
+      // dove sei tu (contato dal buco, in metri, negli assi della galassia)
+      const v = mondoDaG(st.G, new THREE.Vector3()).sub(pos).negate().applyQuaternion(qFinv), dt = Math.hypot(v.x, v.z);
+      g.font = '13px Segoe UI, Arial'; g.textAlign = 'center';
+      disegnaTuMappa(g, cx, cy, max, v.x, v.z, dt > 0 ? sc(dt) : 0);
+      g.restore();
+    }; }
+
+  // dove arrivare col teletrasporto: di fianco al disco, un po' sopra, a 160 raggi (si vedono il disco intero e l'inizio dei getti),
+  // dalla parte da cui lo si guarda dalla Terra. d = direzione dal buco a dove arrivi, su = l'asse dei getti nel mondo (in alto sullo schermo)
+  function arrivo(d, su){
+    su.copy(asse).applyQuaternion(qF);
+    d.copy(versoNoi).applyQuaternion(qF);
+    d.addScaledVector(su, -d.dot(su)).normalize();
+  }
+  return {stella: st, galassia: gx, dati: DATI, asse, qAsse, crea, arrivo, DIST_ARRIVO: 160, RIN, ROUT, R_OMBRA, GETTO_AL, modello: M};
+})();
+
+// la mappa G: TON 618 con la nebulosa, i getti e il disco; da lontanissimo una riga che dice quanto è distante.
+// m = {g, kpx, quadro, w, LW, LH, pxG, etichetta, eMeta}; restituisce {s: la stella, rp: raggio in pixel del simbolo}
+function quasarSuMappa(m){
+  const q = quasarTon; if (!q) return null;
+  const s = q.stella, g = m.g, Q = m.quadro, [px, py] = m.pxG(s.G), k = m.kpx;
+  const sc = (a, b) => a[0] * b.x + a[1] * b.y + a[2] * b.z;
+  const ax = sc(Q.dx, q.asse), ay = -sc(Q.su, q.asse), al = Math.hypot(ax, ay) || 1, ux = ax / al, uy = ay / al;   // l'asse dei getti sul foglio
+  const schiaccia = Math.max(0.12, Math.abs(sc(Q.n, q.asse)));       // il disco visto dall'alto del foglio: un'ellisse
+  const vicinoSchermo = px > -4000 && py > -4000 && px < m.LW + 4000 && py < m.LH + 4000;
+  g.save();
+  // 1) da lontanissimo: quanto è distante (la mappa è vista dall'alto: quasi tutta la sua distanza è in altezza)
+  if (m.w > 2.5e8 && !Q.gx){
+    const [vx, vy] = m.pxG([0, 0, 0]);
+    g.strokeStyle = 'rgba(140,190,255,.55)'; g.lineWidth = 1.5; g.setLineDash([7, 7]);
+    g.beginPath(); g.moveTo(vx, vy); g.lineTo(px, py); g.stroke(); g.setLineDash([]);
+    m.etichetta('da noi a TON 618: ' + alTesto(distG(s.G, SOLE_G)), (vx + px) / 2, (vy + py) / 2 - 8, '#bfe0ff', 16);
+    m.etichetta('(quasi tutti in altezza: sta sopra il disco della Via Lattea)', (vx + px) / 2, (vy + py) / 2 + 10, '#8fb0dd', 15.5);
+    m.etichetta('qui: la Via Lattea e tutte le altre galassie del gioco', vx, vy - 26, '#ffe7b0', 15.2);
+  }
+  if (vicinoSchermo){
+    g.globalCompositeOperation = 'lighter';
+    // 2) la nebulosa di gas attorno (Lyman-alfa), larga 330.000 anni luce, messa di traverso rispetto ai getti
+    const rn = q.dati.nebulosa / 2 * k;
+    if (rn > 7 && rn < 6000){
+      g.save(); g.translate(px, py); g.rotate(Math.atan2(uy, ux)); g.scale(0.62, 1);
+      const gr = g.createRadialGradient(0, 0, 0, 0, 0, rn);
+      gr.addColorStop(0, 'rgba(110,140,255,.2)'); gr.addColorStop(0.5, 'rgba(90,110,235,.09)'); gr.addColorStop(1, 'rgba(70,90,220,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, rn, 0, 7); g.fill(); g.restore();
+      if (rn > 70 && rn < 900) m.etichetta('nebulosa di gas (Lyman-alfa)', px - uy * rn * 0.8, py + ux * rn * 0.8, '#9fb2ff', 7.5);
+    }
+    // 3) i getti: due fasci che si allargano piano (stretti vicino al buco, poi un cono), sempre più deboli verso la punta
+    const lg = q.GETTO_AL * k * al;      // quanto sono lunghi sul foglio, in pixel
+    if (lg > 5){
+      const rpx = s.raggio / LY * k, Lr = q.GETTO_AL * LY / s.raggio, lgL = Math.log10(Lr);   // un raggio del buco in pixel; lunghezza in raggi
+      const largo = h => Math.max(0.36 * Math.pow(h, 0.6), 0.02 * h) * rpx;                 // come nel disegno 3D
+      const liscio = THREE.MathUtils.smoothstep;
+      const forza = h => { const l = Math.log10(h); return Math.min(1, 1.2 * Math.exp(-0.22 * (l - 0.2))) * liscio(l, 0.2, 0.6) * (1 - liscio(l, lgL - 0.3, lgL)); };
+      const N = 22;
+      for (const sg of [1, -1]){
+        const dx = sg * ux * lg, dy = sg * uy * lg;
+        // il pezzo di getto che sta nel foglio (t = 0 al buco, 1 alla punta)
+        let t0 = 1.6 / Lr, t1 = 1, dentro = true;
+        for (const [pp, qq] of [[-dx, px + 80], [dx, m.LW + 80 - px], [-dy, py + 80], [dy, m.LH + 80 - py]]){
+          if (Math.abs(pp) < 1e-9){ if (qq < 0) dentro = false; }
+          else if (pp < 0) t0 = Math.max(t0, qq / pp); else t1 = Math.min(t1, qq / pp);
+        }
+        if (!dentro || t0 >= t1) continue;
+        const ts = []; for (let i = 0; i <= N; i++) ts.push(t0 * Math.pow(t1 / t0, i / N));
+        const gr = (alfa) => {
+          const c = g.createLinearGradient(px + dx * t0, py + dy * t0, px + dx * t1, py + dy * t1);
+          for (let j = 0; j <= 6; j++){
+            const t = ts[Math.round(j * N / 6)], f = forza(t * Lr), u = liscio(Math.log10(t * Lr), 0.5, 6);
+            c.addColorStop(Math.max(0, Math.min(1, (t - t0) / (t1 - t0))), 'rgba(' + Math.round(205 - 85 * u) + ',' + Math.round(228 - 63 * u) + ',255,' + (alfa * f).toFixed(3) + ')');
+          }
+          return c;
+        };
+        for (const [fw, fa, minimo] of [[1.35, 0.06, 1.5], [1.1, 0.08, 1.3], [0.88, 0.1, 1.1], [0.66, 0.12, 0.9], [0.45, 0.15, 0.7], [0.25, 0.2, 0.5]]){   // strati uno dentro l'altro: bordi morbidi
+          g.fillStyle = gr(fa); g.beginPath();
+          for (let i = 0; i <= N; i++){ const w = Math.max(minimo, fw * largo(ts[i] * Lr)); g.lineTo(px + dx * ts[i] - uy * w, py + dy * ts[i] + ux * w); }
+          for (let i = N; i >= 0; i--){ const w = Math.max(minimo, fw * largo(ts[i] * Lr)); g.lineTo(px + dx * ts[i] + uy * w, py + dy * ts[i] - ux * w); }
+          g.closePath(); g.fill();
+        }
+      }
+      if (lg > 90 && lg < 5000) m.etichetta('getto', px + ux * Math.min(lg, 600) * 0.55 + 22, py + uy * Math.min(lg, 600) * 0.55, '#a9c6ff', 7.6);
+    }
+    // 4) il disco di gas
+    const rd = q.ROUT * s.raggio / LY * k;
+    if (rd > 3){
+      g.save(); g.translate(px, py); g.rotate(Math.atan2(uy, ux)); g.scale(schiaccia, 1);
+      const r0 = q.RIN * s.raggio / LY * k, gr = g.createRadialGradient(0, 0, r0, 0, 0, rd);
+      gr.addColorStop(0, 'rgba(215,232,255,1)'); gr.addColorStop(0.1, 'rgba(255,244,222,.95)'); gr.addColorStop(0.3, 'rgba(255,190,105,.7)');
+      gr.addColorStop(0.62, 'rgba(235,105,40,.32)'); gr.addColorStop(1, 'rgba(140,35,12,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, rd, 0, 2 * Math.PI); g.moveTo(r0, 0); g.arc(0, 0, r0, 0, 2 * Math.PI, true); g.fill(); g.restore();
+    }
+  }
+  // 5) lui: da lontano una stella azzurra abbagliante, da vicino il buco nero con l'anello di luce
+  const rv = s.raggio / LY * k;
+  let rp = 6;
+  if (vicinoSchermo){
+    if (rv < 3){
+      g.globalCompositeOperation = 'lighter';
+      const gr = g.createRadialGradient(px, py, 0, px, py, 13);
+      gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(190,220,255,.8)'); gr.addColorStop(1, 'rgba(100,150,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(px, py, 13, 0, 7); g.fill();
+      g.globalCompositeOperation = 'source-over';
+      g.fillStyle = '#000'; g.beginPath(); g.arc(px, py, Math.max(1.2, rv), 0, 7); g.fill();
+    } else {
+      rp = rv;
+      g.globalCompositeOperation = 'source-over';
+      g.fillStyle = '#000'; g.beginPath(); g.arc(px, py, rv * q.R_OMBRA, 0, 7); g.fill();
+      g.strokeStyle = 'rgba(255,235,200,.95)'; g.lineWidth = Math.max(1, rv * 0.07); g.beginPath(); g.arc(px, py, rv * q.R_OMBRA, 0, 7); g.stroke();
+    }
+    if (!m.eMeta(s) && q.galassia.R * k > 60) m.etichetta(rv < 3 ? 'TON 618 (quasar)' : 'TON 618: orizzonte degli eventi',   // (da lontano c'è già il nome della sua galassia)
+      px, py + Math.max(rp * (rv < 3 ? 1 : q.R_OMBRA), 8) + 15, '#bfe0ff', 13);
+  }
+  g.restore();
+  return {s, rp: Math.max(rp, 6)};
+}
+
+// i dati veri per la scheda 3D (o = la stella TON 618): {tipo, nota, righe}
+function datiQuasar(o){
+  const q = quasarTon, D = q.dati, r = [], n = (x, c) => numIt(x, c === undefined ? 1 : c);
+  const diamUA = 2 * o.raggio / UA, G = [0, 0, 0];
+  r.push(['Massa', n(D.massa / 1e9) + ' miliardi di volte il Sole (misura del 2019; una più vecchia diceva ' + n(D.massaVecchia / 1e9, 0) + ' miliardi)']);
+  r.push(['Orizzonte degli eventi', 'diametro ' + n(2 * o.raggio / 1e12, 0) + ' miliardi di km']);
+  r.push(['Grande come', n(diamUA, 0) + ' volte la distanza Terra-Sole: ci starebbero in fila ' + n(diamUA / 60.14, 0) + ' Sistemi solari (fino a Nettuno)']);
+  r.push(['Luminosità', n(D.lum / 1e12, 0) + ' mila miliardi di volte il Sole (4 × 10<sup>40</sup> watt): migliaia di volte più di tutta la Via Lattea']);
+  r.push(['Magnitudine', 'assoluta ' + n(D.magAss).replace('-', '−') + ' · vista dalla Terra ' + n(D.magApp) + ' (serve un telescopio)']);
+  r.push(['Disco di accrescimento', 'gas rovente che gira attorno al buco prima di caderci: è lui che fa tutta la luce. Nel gioco è largo ' + n(2 * q.ROUT * o.raggio / LY) + ' anni luce']);
+  r.push(['Velocità del gas', 'vicino al buco circa il 40% della velocità della luce (un giro in 7 mesi)']);
+  r.push(['Getti', 'due, opposti: materia lanciata quasi alla velocità della luce, vista con i radiotelescopi (nel gioco lunghi ' + numIt(q.GETTO_AL, 0) + ' anni luce)']);
+  r.push(['Nebulosa attorno', 'nube di gas (Lyman-alfa) larga almeno ' + numIt(D.nebulosa, 0) + ' anni luce, 3 volte la Via Lattea, con gas freddo per ' + n(D.gas / 1e9, 0) + ' miliardi di Soli']);
+  r.push(['Spostamento verso il rosso', 'z = ' + n(D.z, 3) + ': la luce che vediamo è partita ' + n(D.luce / 1e9) + ' miliardi di anni fa']);
+  r.push(['Distanza dalla Terra', alTesto(distG(o.G, SOLE_G)) + ' (il viaggio della luce); oggi, con l\'universo che si è allargato, ' + n(D.oggi / 1e9) + ' miliardi']);
+  r.push(['Dove si vede', 'costellazione dei Cani da Caccia, al confine con la Chioma di Berenice']);
+  r.push(['Scoperto', 'nel ' + D.scoperta + ' come stellina azzurra (numero 618 del catalogo di Tonantzintla, Messico); capito che è un quasar nel ' + D.capito]);
+  r.push(['La sua galassia', 'c\'è, ma non si riesce a vedere: il quasar la abbaglia (nel gioco forma e stelle sono una stima)']);
+  try { const d = Math.max(0, pos.distanceTo(posMondo(o, new THREE.Vector3())) - o.raggio); r.push(['Distanza da te', distanzaTesto(d)]); } catch (e){}
+  r.push(['Si può atterrare', 'no: niente torna indietro da un buco nero']);
+  try { if (visitati.has(o.id)) r.push(['Visitato', '<span style="color:#8fe39a">sì, ci sei già stato</span>']); } catch (e){}
+  return {tipo: 'quasar · buco nero ultramassiccio', nota: 'uno dei buchi neri più grandi che si conoscano', righe: r};
+}
+// il modellino per la scheda 3D: lo stesso del gioco, con il disco più stretto (così il buco si vede bene) e i getti corti
+function modelloQuasar(){
+  const q = quasarTon; if (!q) return null;
+  const m = q.crea({rOut: 22, lGetto: 420}), perno = new THREE.Group(), g = new THREE.Group();
+  m.gruppo.scale.setScalar(1 / 5.6);
+  perno.add(m.gruppo); g.add(perno);
+  return {g, perno, est: 4.3, inclina: 0.27, autoV: 0.12};
+}
+// ==== TON 618 FINE ====
 apriMenu();
 ciclo();
 </script>

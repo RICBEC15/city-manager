@@ -12,6 +12,8 @@ Barra di ricerca nelle mappe M e G: scrivi un nome (stella, stella compagna, pia
 
 Eventi nel cielo (tasto Z): eclissi vere di Sole e di Luna, calcolate dal moto vero di Terra e Luna (date, ore e posti come nella realtà: per esempio l'eclissi totale del 2 agosto 2027 sull'Egitto, con il cielo buio e la corona del Sole, o la Luna color rame del 31 dicembre 2028), ombre delle lune sui loro pianeti in tutti i sistemi, 13 comete vere con chioma e code che si accendono vicino al Sole (Halley, Hale-Bopp, Encke, 67P, NEOWISE...), 12 pulsar e resti di supernova veri con i fasci che girano e il lampo a ogni giro (Granchio, Vele, Geminga, la prima pulsar scoperta...), supernove che esplodono nella Via Lattea con la nube che si allarga. Dal pannello si sceglie un evento e "Vai a vederla" porta nel posto e nel momento giusti.
 
+TON 618: il quasar con uno dei buchi neri più grandi che si conoscano (40,7 miliardi di Soli), dov'è davvero, a 10,8 miliardi di anni luce. Si raggiunge dalla mappa G (pulsante «TON 618», oppure scrivendo «ton 618» o «quasar» nella barra di ricerca) e col teletrasporto: buco nero con la sua ombra e l'anello di luce, disco di gas che gira con la luce piegata dalla gravità, due getti lunghi 120.000 anni luce, la galassia che lo ospita, scheda 3D con i dati veri. Direzione e lunghezza dei getti, larghezza del disco e galassia ospite non si conoscono: nel gioco sono una stima.
+
 **Gioca:** https://ricbec15.github.io/city-manager/space-wars/
 
 ## File
