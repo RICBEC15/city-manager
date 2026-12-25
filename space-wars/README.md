@@ -10,6 +10,8 @@ Dieci Soli: in tutto l'universo del gioco c'è un solo sistema con 10 stelle (i 
 
 Barra di ricerca nelle mappe M e G: scrivi un nome (stella, stella compagna, pianeta, luna, galassia, anche in inglese o scritto un po' male) e scegli il risultato per vederlo sulla mappa, o premi "Vai" per teletrasportarti. Scrivendo "3 stelle", "sistema doppio" o "5 stelle" trovi i sistemi più vicini con quel numero di stelle; "10 stelle" trova Dieci Soli.
 
+Eventi nel cielo (tasto Z): eclissi vere di Sole e di Luna, calcolate dal moto vero di Terra e Luna (date, ore e posti come nella realtà: per esempio l'eclissi totale del 2 agosto 2027 sull'Egitto, con il cielo buio e la corona del Sole, o la Luna color rame del 31 dicembre 2028), ombre delle lune sui loro pianeti in tutti i sistemi, 13 comete vere con chioma e code che si accendono vicino al Sole (Halley, Hale-Bopp, Encke, 67P, NEOWISE...), 12 pulsar e resti di supernova veri con i fasci che girano e il lampo a ogni giro (Granchio, Vele, Geminga, la prima pulsar scoperta...), supernove che esplodono nella Via Lattea con la nube che si allarga. Dal pannello si sceglie un evento e "Vai a vederla" porta nel posto e nel momento giusti.
+
 **Gioca:** https://ricbec15.github.io/city-manager/space-wars/
 
 ## File

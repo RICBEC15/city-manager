@@ -191,7 +191,7 @@ direzioneDa(15, 35, dirSole);
 const DURATE_GIORNO = [0, 60, 20, 5, 1, 1/6, 1/60, 1/600, 1/6000, 1/(365.25*60), 1/(3652.5*60)];
 let angoloGiorno = 0;
 function aggiornaRotazione(dt){
-  const min = DURATE_GIORNO[imp.giorno];
+  const min = window.durataEvento || DURATE_GIORNO[imp.giorno];   // (25 dic) durataEvento: eclissi viste dal pannello Z
   const dA = min ? dt * 2 * Math.PI / (min * 60) : 0;
   angoloGiorno = (angoloGiorno + dA) % (2 * Math.PI);
   tempoGiorni += dA / (2 * Math.PI);
@@ -259,9 +259,45 @@ scene.add(cielo);
 // Ogni corpo con l'aria ha c.ariaU: i valori del calcolo, condivisi da suolo, sfera, nuvole e cielo di quel corpo.
 // Le misure sono in raggi del pianeta; tau = quanto è "spessa" l'aria in verticale per rosso, verde e blu.
 const ariaQ = {value: 1};      // con la grafica bassa il calcolo fa meno passi
+// (25 dic) eclissi: fino a 4 corpi che fanno ombra (pianeti e lune tra la stella e quello che si disegna), in coordinate della
+// telecamera. Ogni punto vede il disco della stella coperto in parte dal disco del corpo: luce = parte del disco che resta.
+// Dietro un corpo con l'aria (la Terra) passa un po' di luce rossa piegata dall'aria: la Luna eclissata diventa color rame.
+const U_ECLISSI = {eclO: {value: [0, 1, 2, 3].map(() => new THREE.Vector4())}, eclA: {value: [0, 0, 0, 0]}, eclN: {value: 0},
+                   eclRS: {value: 1}, eclS: {value: new THREE.Vector3()}, eclQ: {value: 1}};
+const GLSL_ECLISSI = `
+uniform vec4 eclO[4]; uniform float eclA[4]; uniform float eclN; uniform float eclRS; uniform vec3 eclS; uniform float eclQ;
+float eclCop(float a, float b, float d){   // parte del disco (raggio a) coperta dal disco (raggio b) a distanza d
+  if (d >= a + b) return 0.0;
+  if (d <= abs(a - b)) return b >= a ? 1.0 : b * b / (a * a);
+  float a2 = a * a, b2 = b * b, d2 = d * d;
+  float x = clamp((d2 + a2 - b2) / (2.0 * d * a), -1.0, 1.0), y = clamp((d2 + b2 - a2) / (2.0 * d * b), -1.0, 1.0);
+  float ar = a2 * acos(x) + b2 * acos(y) - 0.5 * sqrt(max(0.0, (-d + a + b) * (d + a - b) * (d - a + b) * (d + a + b)));
+  return clamp(ar / (3.14159265 * a2), 0.0, 1.0);
+}
+float eclAng(float x){ x = min(x, 1.0); return x + x * x * x * 0.1667; }   // angolo dal suo seno (senza asin: più leggero; preciso per i dischi piccoli)
+vec4 eclCalc(vec3 P){   // xyz = luce che arriva in P (con il rosso), w = quanta luce bianca resta
+  vec3 L = eclS - P; float dS = length(L); L /= dS;
+  float a = eclAng(eclRS / dS), vis = 1.0; vec3 ros = vec3(0.0);
+  for (int i = 0; i < 4; i++){
+    if (float(i) >= eclN) break;
+    vec4 o = eclO[i]; vec3 D = o.xyz - P; float dO = length(D);
+    if (dO < o.w * 1.02 || dO > dS) continue;   // il punto è su quel corpo (lì fa già notte) o il corpo è oltre la stella
+    vec3 Dn = D / dO; float c = dot(Dn, L);
+    if (c <= 0.0) continue;
+    float b = eclAng(o.w / dO), sep = eclAng(length(cross(Dn, L)));
+    if (sep >= a + b) continue;
+    float k = eclCop(a, b, sep);
+    vis *= 1.0 - k; ros += eclA[i] * k * k * vec3(0.58, 0.18, 0.06);
+  }
+  vis = 1.0 - eclQ * (1.0 - vis);   // (sistemi con più stelle: eclQ = la parte della luce che viene dalla stella coperta)
+  return vec4(vec3(vis) + ros * eclQ, vis);
+}
+vec3 eclLuce(vec3 P){ return eclN < 0.5 ? vec3(1.0) : eclCalc(P).rgb; }
+`;
 const GLSL_ARIA = `
 uniform vec3 aC; uniform float aR; uniform float aTop; uniform float aH;
 uniform vec3 aBeta; uniform vec3 aMie; uniform float aG; uniform vec3 aSole; uniform vec3 aLuce; uniform float aQ; uniform float aEsp;
+` + GLSL_ECLISSI + `
 // quanta aria attraversa la luce da un punto (a distanza r dal centro, mu = coseno con la verticale) fino a fuori
 float aChap(float r, float mu){
   float X = 1.0 / aH, h = max(r - 1.0, 0.0) / aH, c = sqrt(X + h);
@@ -293,6 +329,9 @@ void aAria(vec3 o, vec3 d, float tFine, float n, out vec3 dentro, out vec3 trasm
   n = max(3.0, floor(n * aQ));
   float ds = (t1 - t0) / n, prof = 0.0;
   vec3 ext = aBeta + aMie * 1.1, som = vec3(0.0), somM = vec3(0.0);
+  // (25 dic) eclissi: l'ombra si calcola solo all'inizio e alla fine del raggio (non a ogni passo: costerebbe troppo) e in mezzo si sfuma
+  float ecl0 = 1.0, ecl1 = 1.0;
+  if (eclN > 0.5){ ecl0 = eclCalc(aC + (o + d * (t0 + ds * 0.5)) * aR).w; ecl1 = eclCalc(aC + (o + d * (t1 - ds * 0.5)) * aR).w; }
   for (int i = 0; i < 16; i++){
     if (float(i) >= n) break;
     vec3 p = o + d * (t0 + ds * (float(i) + 0.5));
@@ -300,6 +339,7 @@ void aAria(vec3 o, vec3 d, float tFine, float n, out vec3 dentro, out vec3 trasm
     prof += rho * 0.5;
     float ch = aChap(r, dot(p, aSole) / r);
     vec3 tv = exp(-ext * prof) * rho;
+    if (eclN > 0.5) tv *= mix(ecl0, ecl1, (float(i) + 0.5) / n);   // (25 dic) nell'ombra della Luna il cielo si spegne
     som += tv * exp(-ext * ch);
     somM += tv * exp(-ext * ch * 0.4);   // la luce che arriva da tutto il resto del cielo (diffusa più volte)
     prof += rho * 0.5;
@@ -349,7 +389,7 @@ function uniformAria(raggio, d){
   return {aC: {value: new THREE.Vector3()}, aR: {value: raggio}, aTop: {value: 1 + Math.max(12 * H, 0.004)}, aH: {value: H},
           aBeta: {value: new THREE.Vector3(d.tauR[0], d.tauR[1], d.tauR[2]).divideScalar(H)},
           aMie: {value: new THREE.Vector3(d.tauM[0], d.tauM[1], d.tauM[2]).divideScalar(H)},
-          aG: {value: d.g}, aSole: {value: new THREE.Vector3(0, 1, 0)}, aLuce: {value: new THREE.Vector3(1, 1, 1)}, aQ: ariaQ, aEsp: {value: 12}};
+          aG: {value: d.g}, aSole: {value: new THREE.Vector3(0, 1, 0)}, aLuce: {value: new THREE.Vector3(1, 1, 1)}, aQ: ariaQ, aEsp: {value: 12}, ...U_ECLISSI};
 }
 function uniformAriaVuota(){ return uniformAria(1, {hKm: 0.001, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.7}); }
 const NOMI_ARIA = ['aC', 'aR', 'aTop', 'aH', 'aBeta', 'aMie', 'aG', 'aSole', 'aLuce', 'aEsp'];
@@ -431,7 +471,7 @@ function materialeNuvole(tex, U, colore, modo){
         vec3 luce = conAria > 0.5 ? pow(exp(-(aBeta + aMie * 1.1) * aChap(rN, nl)), vec3(0.7)) * 1.12 : vec3(1.0);   // la luce che arriva fin lassù
         float sotto = gl_FrontFacing ? 1.0 : 0.6;   // viste da sotto sono più scure
         vec3 base = modo > 0.5 ? t.rgb : colore;
-        gl_FragColor = vec4(base * tono * (0.025 + 1.05 * giorno * luce * sotto), a);
+        gl_FragColor = vec4(base * tono * (0.025 + 1.05 * giorno * luce * sotto * eclLuce(vP)), a);
       }`,
     extensions: {derivatives: true},
     transparent: true, depthWrite: false, side: THREE.DoubleSide
@@ -811,7 +851,7 @@ function conDettaglio(sh){
      #endif`).replace('#include <lights_fragment_end>',
     `#include <lights_fragment_end>
      reflectedLight.indirectDiffuse *= mix(0.22, 1.0, smoothstep(-0.2, 0.15, nlTerra));   // di notte il suolo è buio
-     vec3 luceTerra = aLuceOcchio(nlTerra) * ombraNuv;                                   // al tramonto la luce è arancione
+     vec3 luceTerra = aLuceOcchio(nlTerra) * ombraNuv * eclLuce(-vViewPosition);                                   // al tramonto la luce è arancione
      reflectedLight.directDiffuse *= luceTerra; reflectedLight.directSpecular *= luceTerra;`).replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
     `vec3 dentroT, trT, oT = -aC / aR, dT = normalize(-vViewPosition);
      aAria(oT, dT, min(length(vViewPosition) / aR, aSuolo(oT, dT)), 6.0, dentroT, trT);   // foschia dell'aria (fino al suolo vero: le facce della sfera sono più basse)
@@ -910,6 +950,33 @@ let tempoGiorni = INIZIO;
 //   poi quanto cambiano in un secolo (tabella JPL "Approximate Positions of the Planets", 1800-2050; pianeti nani: elementi IMCCE 2026)
 // lune: ak = distanza media dal pianeta (km), per = giorni per un giro (negativo = gira al contrario),
 //   L0 = longitudine media il 1/1/2000 nel piano dell'orbita (elementi medi JPL), piano = polo del piano dell'orbita se non è l'equatore del pianeta
+// ---------- Comete vere (25 dic) ----------
+// Elementi dell'orbita (eclittica J2000): distanza minima dal Sole q (UA), eccentricità e, inclinazione, nodo, argomento del
+// perielio (gradi), data del perielio. Dai cataloghi (JPL Small-Body Database / MPC), arrotondati. Il nucleo è un corpo vero
+// (ci si può atterrare sopra, gravità debolissima); chioma e code le disegna il blocco "Eventi nel cielo" in fondo.
+// attivita: quanto è grande la cometa (lunghezza delle code e della chioma); Hale-Bopp e Hyakutake erano enormi.
+function cometaVera(nome, q, e, i, nodo, w, data, rk, attivita, g, descr, col){
+  const a = q / (1 - e), n = 0.9856076686 / Math.pow(a, 1.5);   // gradi al giorno
+  const jdP = Date.UTC(data[0], data[1] - 1, data[2], 0, 0) / 86400000 + 2440587.5 + (data[2] % 1);
+  const M = (((n * (2461400.5 - jdP)) % 360) + 360) % 360;
+  return {nome, rk, kep: kepDa(a, e, i, nodo, w, M, n), col: col || ['#3a3734', '#2b2927', '#4a4643'], stile: 'crateri',
+          cometa: true, attivita, g, descrCometa: descr, qUA: q, eCom: e, perielioJD: jdP};
+}
+const COMETE_VERE = [
+  cometaVera('Cometa di Halley', 0.5871, 0.96714, 162.262, 58.420, 111.332, [1986, 2, 9.46], 5.5, 1.4, 0.0009, 'torna ogni 76 anni'),
+  cometaVera('Cometa Encke', 0.3393, 0.8471, 11.35, 334.2, 187.0, [2023, 10, 22], 2.4, 0.45, 0.0004, 'torna ogni 3,3 anni, il giro più corto'),
+  cometaVera('Cometa 67P', 1.211, 0.6497, 3.87, 36.33, 22.15, [2021, 11, 2], 2.1, 0.3, 0.0002, 'quella della sonda Rosetta, torna ogni 6,4 anni'),
+  cometaVera('Cometa Tempel 1', 1.542, 0.5096, 10.47, 68.75, 179.21, [2022, 3, 4], 3.0, 0.3, 0.0004, 'colpita dalla sonda Deep Impact, torna ogni 5,6 anni'),
+  cometaVera('Cometa Wirtanen', 1.055, 0.6589, 11.75, 82.16, 356.34, [2018, 12, 12], 0.6, 0.3, 0.0001, 'torna ogni 5,4 anni'),
+  cometaVera('Cometa Giacobini-Zinner', 1.013, 0.7106, 31.99, 195.39, 172.84, [2018, 9, 10], 1.0, 0.35, 0.0002, 'torna ogni 6,5 anni'),
+  cometaVera('Cometa Tempel-Tuttle', 0.9764, 0.9055, 162.49, 235.27, 172.50, [1998, 2, 28], 1.8, 0.6, 0.0003, 'torna ogni 33 anni, porta le stelle cadenti di novembre'),
+  cometaVera('Cometa Swift-Tuttle', 0.9595, 0.9632, 113.45, 139.38, 152.98, [1992, 12, 12], 13, 1.2, 0.002, 'torna ogni 133 anni, porta le stelle cadenti di agosto'),
+  cometaVera('Cometa Pons-Brooks', 0.7807, 0.9546, 74.19, 255.86, 198.99, [2024, 4, 21], 15, 1.0, 0.002, 'torna ogni 71 anni'),
+  cometaVera('Cometa Hale-Bopp', 0.9141, 0.99510, 89.43, 282.47, 130.59, [1997, 4, 1], 30, 3.0, 0.004, 'la grande cometa del 1997, torna fra circa 2500 anni'),
+  cometaVera('Cometa Hyakutake', 0.2302, 0.99990, 124.92, 188.06, 130.18, [1996, 5, 1], 2.1, 2.2, 0.0003, 'la grande cometa del 1996, coda lunghissima'),
+  cometaVera('Cometa NEOWISE', 0.2947, 0.99918, 128.94, 61.01, 37.28, [2020, 7, 3.7], 2.5, 1.5, 0.0004, 'la grande cometa del 2020, torna fra circa 6800 anni'),
+  cometaVera('Cometa Tsuchinshan-ATLAS', 0.3914, 0.9999, 139.11, 21.56, 308.49, [2024, 9, 27.7], 2.5, 1.6, 0.0004, 'la grande cometa del 2024, forse non torna più')
+];
 const CORPI = [
   {nome:'Sole', rk:695700, sole:true},
   {nome:'Mercurio', rk:2439.7, polo:[281.01, 61.42], kep:[0.38709927, 0.20563593, 7.00497902, 252.25032350, 77.45779628, 48.33076593, 0.00000037, 0.00001906, -0.00594749, 149472.67411175, 0.16047689, -0.12534081], col:['#8c8680','#6c6660','#aaa49e'], stile:'crateri'},
@@ -961,8 +1028,8 @@ const CORPI = [
   {nome:'Vesta', rk:262.7, polo:[309.03, 42.23], kep:kepDa(2.361210930693959, 0.08832828997246957, 7.134622054675508, 103.904308659809, 149.8717483228352, 137.623093, 0.271645113047), col:['#9a9590','#7a7570','#b8b3ae'], stile:'crateri', asteroide:true},
   {nome:'Pallade', rk:256, kep:kepDa(2.770127481405055, 0.2302291418027128, 34.92583508111117, 172.9188058415808, 310.8728944588669, 297.126606, 0.213773781782), col:['#6e6c68','#585652','#86837e'], stile:'crateri', asteroide:true},
   {nome:'Igea', rk:216.5, kep:kepDa(3.139943146104073, 0.1110224699444766, 3.831824852338094, 283.1735822202232, 312.4833682032628, 287.748536, 0.177141940203), col:['#45433f','#36342f','#57544f'], stile:'crateri', asteroide:true}
-];
-// elementi di un corpo minore (all'epoca 25/12/2026) trasformati nel formato della tabella JPL
+].concat(COMETE_VERE);
+// elementi di un corpo minore (all'epoca 25/12/2026) trasformati nel formato della tabella JPL (function: serve anche alle comete, sopra)
 function kepDa(a, e, i, nodo, argPeri, M, n){
   const peri = nodo + argPeri, L = M + peri - n * (2461400.5 - 2451545.0);
   return [a, e, i, ((L % 360) + 360) % 360, peri, nodo, 0, 0, 0, n * 36525, 0, 0];
@@ -1016,6 +1083,13 @@ function puntoOrbita(N, i, w, a, e, E, out){
   return out.set(X, Z, -Y);
 }
 function anomaliaEccentrica(M, e){
+  if (e > 0.8){   // (25 dic) comete: orbite lunghissime, si parte da metà orbita e si fanno più passi
+    M = ((M % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+    let E = M < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+    if (Math.abs(M) > 0.5) E = M + e * Math.sin(M);
+    for (let k = 0; k < 40; k++){ const d = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E)); E -= Math.max(-0.5, Math.min(0.5, d)); if (Math.abs(d) < 1e-12) break; }
+    return E;
+  }
   let E = M + e * Math.sin(M);
   for (let k = 0; k < 10; k++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
   return E;
@@ -1171,7 +1245,7 @@ function materialeCorpo(tex){
         }
         vec3 luce = vec3(1.0), amb = vec3(0.03);
         if (conAria > 0.5){ luce = aLuceOcchio(nlG); amb += normalize(aBeta + aMie + 1e-6) * 0.07 * smoothstep(-0.25, 0.25, nlG); }
-        vec3 c = col * (amb + 1.1 * diff * luce);
+        vec3 c = col * (amb + 1.1 * diff * luce * eclLuce(vP));
         float notte = 1.0 - smoothstep(-0.1, 0.06, nlG);
         c += ril.g * luciK * notte * vec3(1.0, 0.72, 0.4);                                              // luci delle città
         if (tipoB > 1.5) c += ril.b * ril.b * vec3(1.0, 0.36, 0.08) * (0.3 + 0.9 * notte);              // lava accesa
@@ -2858,6 +2932,38 @@ const DIECI_SOLI = (function(){
   FAMOSE.push(s);
   return s;
 })();
+// ---------- Pulsar e resti di supernova veri (25 dic) ----------
+// Stelle di neutroni: quello che resta di una stella grande esplosa (supernova). Larghe ~24 km, pesano più del Sole e girano
+// su sé stesse fino a centinaia di volte al secondo: due fasci di luce escono dai poli magnetici e spazzano il cielo come un
+// faro; chi è sulla strada del fascio vede un lampo a ogni giro. Posizioni, distanze e periodi veri (catalogo ATNF, arrotondati).
+// I fasci e le nebulose li disegna il blocco "Eventi nel cielo" in fondo.
+TIPO.NS = {t:'NS', col:[0.78, 0.86, 1], descr:'stella di neutroni'};
+const PULSAR_VERE = (function(){
+  const lista = [
+    // nome, ascensione retta (ore), declinazione (gradi), distanza (anni luce), periodo (secondi, 0 = niente lampi), descrizione, nebulosa
+    ['Pulsar del Granchio', 5.5755, 22.0145, 6500, 0.0337, 'pulsar al centro della Nebulosa del Granchio, la supernova vista nel 1054', 'granchio'],
+    ['Pulsar delle Vele', 8.5891, -45.1764, 959, 0.0893, 'pulsar nel resto della supernova delle Vele (11.000 anni fa)', 'vele'],
+    ['Geminga', 6.5651, 17.770, 815, 0.2371, 'pulsar vicina, si vede quasi solo nei raggi gamma', null],
+    ['PSR B1919+21', 19.3624, 21.884, 2283, 1.3373, 'la prima pulsar scoperta (1967)', null],
+    ['PSR B0329+54', 3.5498, 54.5787, 3400, 0.7145, 'una delle pulsar più forti alle onde radio', null],
+    ['PSR J0437-4715', 4.6211, -47.2525, 511, 0.005757, 'la pulsar al millisecondo più vicina', null],
+    ['PSR B1257+12', 13.0010, 12.682, 2300, 0.006219, 'attorno a lei si sono scoperti i primi pianeti fuori dal Sistema solare (1992)', null],
+    ['PSR B1937+21', 19.6607, 21.583, 11700, 0.001558, 'la prima pulsar al millisecondo scoperta', null],
+    ['PSR B1913+16', 19.2578, 16.1075, 21000, 0.05903, 'pulsar doppia di Hulse e Taylor: la prova delle onde gravitazionali', null],
+    ['PSR J1748-2446ad', 17.8014, -24.779, 18000, 0.001396, 'la pulsar più veloce conosciuta: 716 giri al secondo', null],
+    ['SGR 1806-20', 18.1443, -20.411, 28000, 7.55, 'magnetar: la calamita più forte della galassia', null],
+    ['Cassiopea A', 23.3901, 58.815, 11000, 0, 'stella di neutroni nel resto di supernova più giovane della galassia (circa 1680)', 'cassiopea']
+  ];
+  return lista.map(([nome, ra, dec, d, P, descr, neb]) => {
+    const a = ra * 15 * GRADI, de = dec * GRADI, e = [Math.cos(de) * Math.cos(a), Math.cos(de) * Math.sin(a), Math.sin(de)];
+    const g = MAT_EQ_G.map(r => r[0] * e[0] + r[1] * e[1] + r[2] * e[2]);
+    const s = new Stella('F' + nome, [SOLE_G[0] + g[0] * d, SOLE_G[1] + g[1] * d, SOLE_G[2] + g[2] * d], TIPO.NS, 0.02, 0);
+    s.nome = nome; s.raggio = 12000; s.massa = 1.4; s.famosa = true; s.descr = (P ? 'pulsar · ' : 'stella di neutroni · ') + descr;
+    s.pulsar = {P, nebulosa: neb, dLY: d}; s.pianeti = []; s.nPianeti = 0; s._zona = 100 * UA;
+    return s;
+  });
+})();
+FAMOSE.push(...PULSAR_VERE);
 const famosePerId = new Map(FAMOSE.map(s => [s.id, s]));
 const STELLA_SOLE = new Stella('sole', SOLE_G, TIPO.G, 1, 0);
 STELLA_SOLE.nome = 'Sole'; STELLA_SOLE.sole = true; STELLA_SOLE.famosa = true; STELLA_SOLE.raggio = RAGGIO_SOLE; STELLA_SOLE.massa = 1; STELLA_SOLE.descr = 'la nostra stella';
@@ -3464,7 +3570,7 @@ function pianetiDi(st){
     Amaltea:0.02, Iperione:0.019, Febe:0.042, Puck:0.028, Proteo:0.07, Nereide:0.072, Notte:0.012, Idra:0.01, Vesta:0.25, Pallade:0.21, Igea:0.091};
   const ARIA = {Venere:[1,0.85,0.55], Marte:[1,0.62,0.42], Titano:[1,0.66,0.32]};
   for (const c of CORPI){
-    c.gravita = G_VERA[c.nome] || 0.3;
+    c.gravita = G_VERA[c.nome] || c.g || 0.3;
     c.massaT = c.gravita / 9.81 * c.r * c.r;
     c.atterrabile = !c.sole && !['Giove', 'Saturno', 'Urano', 'Nettuno'].includes(c.nome);
     c.atmosfera = ARIA[c.nome] || null;
@@ -4244,7 +4350,7 @@ const matSuolo = new THREE.ShaderMaterial({
       if (nuvOn > 0.5) diff *= 1.0 - 0.5 * texture2D(nuvMappa, vec2(vUv.x - nuvGiro, vUv.y)).r;   // ombra delle nuvole
       vec3 luce = vec3(1.0), amb = vec3(conAria > 0.5 ? 0.03 : 0.055);   // senz'aria: la luce rimandata dal suolo illuminato attorno
       if (conAria > 0.5){ luce = aLuceOcchio(nlG); amb += normalize(aBeta + aMie + 1e-6) * 0.09 * smoothstep(-0.2, 0.25, nlG); }
-      vec3 c = col * (amb + 1.1 * diff * luce);
+      vec3 c = col * (amb + 1.1 * diff * luce * eclLuce(vP));
       float notte = 1.0 - smoothstep(-0.1, 0.06, nlG);
       c += ril.g * luciK * notte * vec3(1.0, 0.72, 0.4);                                                  // luci delle città (dall'alto)
       if (lava > 0.0) c += lava * lava * vec3(1.0, 0.36, 0.08) * (0.45 + 0.9 * notte);                    // lava accesa
@@ -4648,7 +4754,7 @@ function pianetiTesto(st){ const n = pianetiDi(st).filter(c => !c.padreC).length
 function descrizioneCorpo(c){
   if (c.suaStella && NOMI_TIPO_PIANETA[c.tipo] && !c.padreC) return NOMI_TIPO_PIANETA[c.tipo] + (c.aspetto !== undefined ? ', aspetto ' + numIt(c.aspetto + 1, 0) + ' di ' + numIt(ASPETTI_PER_TIPO, 0) : '');
   if (c.padreC || c.luna || c.padre) return 'luna';
-  return c.asteroide ? 'asteroide' : c.nano ? 'pianeta nano' : 'pianeta';
+  return c.cometa ? 'cometa' : c.asteroide ? 'asteroide' : c.nano ? 'pianeta nano' : 'pianeta';
 }
 function quotaTesto(a){ return a < 1 ? '0 m' : a < 1000 ? Math.round(a) + ' m' : numIt(a / 1000, 1) + ' km'; }
 // l'avviso in basso al centro non deve coprire il riquadro della posizione in basso a destra:
@@ -5693,13 +5799,14 @@ function disegnaMappa(){
   const g = cvMappa.getContext('2d'), cx = lato / 2, cy = lato / 2, max = lato / 2 - 30;
   g.fillStyle = '#02040a'; g.fillRect(0, 0, lato, lato);
   // distanze "schiacciate" così si vedono sia i pianeti vicini che quelli lontani
-  const dMax = CORPI.reduce((m, c) => c.kep && !c.terra ? Math.max(m, c.kep[0] * (1 + c.kep[1])) : m, 30);   // il punto più lontano di un'orbita (Eris), in UA
+  const dMax = CORPI.reduce((m, c) => c.kep && !c.terra && !c.cometa ? Math.max(m, c.kep[0] * (1 + c.kep[1])) : m, 30);   // il punto più lontano di un'orbita (Eris), in UA
   const scala = d => max * (0.12 + 0.88 * Math.log(1 + d / (0.3 * UA)) / Math.log(1 + dMax / 0.3));
   puntiMappa.length = 0;
   g.lineWidth = 1;
   for (const c of CORPI){
     if (c.padre || !c.dist) continue;
-    g.strokeStyle = obiettivo === c ? 'rgba(80,190,255,.9)' : c.nano || c.asteroide ? 'rgba(160,160,200,.28)' : 'rgba(110,160,255,.35)';
+    if (c.cometa && obiettivo !== c && c.kep[0] > 60) continue;   // (25 dic) le orbite lunghissime delle comete non si disegnano
+    g.strokeStyle = obiettivo === c ? 'rgba(80,190,255,.9)' : c.cometa ? 'rgba(120,220,230,.22)' : c.nano || c.asteroide ? 'rgba(160,160,200,.28)' : 'rgba(110,160,255,.35)';
     const pa = c.orbita.geometry.attributes.position;   // l'orbita vera (un'ellisse), vista dall'alto
     g.beginPath();
     for (let k = 0; k < pa.count; k += 8){
@@ -5726,8 +5833,9 @@ function disegnaMappa(){
     // posizione vista dal Sole, in coordinate locali della Terra rispetto al piano delle orbite
     const h = c.l.clone().sub(SOLE.l), d = Math.hypot(h.x, h.z), k = scala(d) / d;
     const x = cx + h.x * k, y = cy + h.z * k;
-    const rp = Math.max(3, Math.min(9, 3 + Math.log2(c.r * 4 + 1) * 1.6));
-    g.fillStyle = c.terra ? '#4f9cff' : (c.col ? c.col[0] : '#fff');
+    if (c.cometa && obiettivo !== c && d > 6 * UA){ g.fillStyle = 'rgba(150,230,240,.6)'; g.fillRect(x - 1, y - 1, 2, 2); puntiMappa.push({c, x, y}); continue; }   // (25 dic) cometa lontana: un puntino
+    const rp = c.cometa ? 2.5 : Math.max(3, Math.min(9, 3 + Math.log2(c.r * 4 + 1) * 1.6));
+    g.fillStyle = c.cometa ? '#9ff0ff' : c.terra ? '#4f9cff' : (c.col ? c.col[0] : '#fff');
     g.beginPath(); g.arc(x, y, rp, 0, Math.PI * 2); g.fill();
     if (c.anelli){ g.strokeStyle = '#e8d8a8'; g.beginPath(); g.ellipse(x, y, rp * 2, rp * 0.7, -0.4, 0, Math.PI * 2); g.stroke(); }
     if (obiettivo === c){ g.strokeStyle = '#39b6ff'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, rp + 6, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1; }
@@ -6418,6 +6526,7 @@ function renderizza(){
   aggiornaStelle();   // le stelle della galassia attorno a te, una per una
   aggiornaLOD();
   aggiornaAria();     // (24 dic) aria, cielo, nuvole e anelli dei pianeti
+  if (window.eventiCielo) eventiCielo.prima();   // (25 dic) eclissi, comete, pulsar, supernove
   if (!inPartita || !doppio){ renderer.render(scene, camera); return; }
   // 1) tutto tranne il personaggio  2) il personaggio, sopra, con una telecamera "da vicino"
   omino.visible = false;
@@ -7371,7 +7480,7 @@ let mappaGalAperta = false;
     if (CORPI.includes(o)){
       if (o.sole) return 'la nostra stella';
       if (o.padre) return 'luna di ' + o.padre;
-      return o.terra ? 'casa nostra' : o.asteroide ? 'asteroide del Sistema solare' : o.nano ? 'pianeta nano del Sistema solare' : 'pianeta del Sistema solare';
+      return o.terra ? 'casa nostra' : o.cometa ? 'cometa del Sistema solare' : o.asteroide ? 'asteroide del Sistema solare' : o.nano ? 'pianeta nano del Sistema solare' : 'pianeta del Sistema solare';
     }
     if (o === st){
       const n = st.buco ? 0 : D.pianetiDi(st).filter(c => !c.padreN).length;
@@ -12059,7 +12168,7 @@ const schedaCorpo = (function(){
         riga(r, 'Distanza dal centro della galassia', '26.000 anni luce');
         const d = distDaTe(o); riga(r, 'Distanza da te', d === null ? null : distanzaTesto(d));
       } else {
-        tipo = luna ? 'luna di ' + o.padre : o.asteroide ? 'asteroide (fascia tra Marte e Giove)' : o.nano ? 'pianeta nano' : 'pianeta del Sistema solare';
+        tipo = luna ? 'luna di ' + o.padre : o.cometa ? 'cometa (' + o.descrCometa + ')' : o.asteroide ? 'asteroide (fascia tra Marte e Giove)' : o.nano ? 'pianeta nano' : 'pianeta del Sistema solare';
         riga(r, 'Diametro', kmTesto(2 * o.rk) + (o.r > 0.05 ? ' (' + num(o.r) + ' volte la Terra)' : ''));
         riga(r, 'Massa', o.massaT < 0.001 ? num(o.massaT * 1e6, 1) + ' milionesimi della Terra' : num(o.massaT, o.massaT < 0.1 ? 4 : undefined) + ' volte la Terra');
         riga(r, 'Gravità', num(o.gravita, o.gravita < 0.1 ? 3 : 2) + ' m/s² (' + num(o.gravita / 9.81, o.gravita < 1 ? 3 : 2) + ' g)');
@@ -13557,7 +13666,7 @@ const ricerca = (function(){
     if (e.tipo === 'galassia') t = e.gx ? (e.gx.descrTipo || 'galassia') : 'la nostra galassia';
     else if (CORPI.includes(e.o)){
       const c = e.o;
-      t = c.sole ? 'la nostra stella' : c.terra ? 'casa nostra' : c.padre ? 'luna di ' + c.padre : c.asteroide ? 'asteroide' : c.nano ? 'pianeta nano' : 'pianeta del Sistema solare';
+      t = c.sole ? 'la nostra stella' : c.terra ? 'casa nostra' : c.padre ? 'luna di ' + c.padre : c.cometa ? 'cometa (' + c.descrCometa + ')' : c.asteroide ? 'asteroide' : c.nano ? 'pianeta nano' : 'pianeta del Sistema solare';
     }
     else if (e.tipo === 'compagna') t = 'stella di ' + e.st.nome + (e.o.descr ? ', ' + e.o.descr : '');
     else if (e.o === e.st){
@@ -13916,6 +14025,1129 @@ if (typeof DIECI_SOLI !== 'undefined'){
   };
 }
 // ==== RICERCA FINE ====
+// ==== EVENTI NEL CIELO INIZIO ====
+// =====================================================================
+// ---------- Eventi nel cielo (25 dic): eclissi vere, comete, pulsar con il lampo, supernove ----------
+// =====================================================================
+// Riccardo: "Eventi nel cielo: eclissi vere, comete che passano, supernove e pulsar con il loro lampo".
+// - Eclissi: ogni pianeta o luna fa ombra (ombra piena e penombra, calcolate dalla grandezza vera della stella e del
+//   corpo). Sulla Terra la Luna fa una macchia scura che corre sul suolo, il cielo diventa buio, si vedono le stelle e
+//   la corona del Sole; la Luna nell'ombra della Terra diventa color rame. Vale anche per le lune di Giove, per Phobos
+//   su Marte e per i pianeti delle altre stelle. Le date delle prossime eclissi le calcola il gioco dal moto vero di
+//   Luna e Terra (tasto Z): con "Vai a vederla" il tempo salta lì, la Terra gira come quel giorno vero e sei nel posto
+//   giusto (es. 2 agosto 2027: eclissi totale su Spagna, Nord Africa ed Egitto).
+// - Comete: 13 comete vere con le loro orbite (Halley, Encke, Hale-Bopp...). Vicino al Sole si accendono: chioma e due
+//   code, quella del gas (azzurra, dritta, sempre dalla parte opposta al Sole) e quella della polvere (bianco-gialla,
+//   larga e piegata all'indietro lungo l'orbita). Più vicine al Sole, più lunghe.
+// - Pulsar: 12 stelle di neutroni vere; i due fasci girano davvero con il loro periodo (il Granchio 30 volte al secondo):
+//   chi sta sulla loro strada vede un lampo a ogni giro, anche da lontano come una stella che lampeggia. Nebulose del
+//   Granchio, delle Vele e di Cassiopea A.
+// - Supernove: ogni 45 giorni circa (nel tempo del gioco) esplode una supergigante della Via Lattea: nel cielo appare una
+//   stella nuova fortissima che poi si spegne in qualche mese; da vicino si vede il lampo e la nube che si allarga a
+//   10.000 km al secondo. Nel pannello Z ci sono le prossime con "Vai a vederla".
+// Leggero: le ombre costano solo quando c'è davvero un'ombra in vista (al massimo 4 corpi), code e nebulose si
+// disegnano solo quando servono, con meno punti se la grafica automatica è bassa.
+// Nel resto del gioco: GLSL_ECLISSI (in GLSL_ARIA), COMETE_VERE, PULSAR_VERE, una riga in renderizza e in aggiornaRotazione.
+const eventiCielo = (function(){
+  const V = () => new THREE.Vector3();
+  const _a = V(), _b = V(), _c = V(), _d = V(), _e = V(), _s = V(), _l = V(), _w = V(), _p = V(), _q = V();
+  const _gA = [0, 0, 0], _gB = [0, 0, 0], _gC = [0, 0, 0];
+  const mTmp = new THREE.Matrix4(), qTmp2 = new THREE.Quaternion();
+  const AMB0 = luceAmbiente.intensity;
+  let tempoPrec = performance.now();
+  const qualita = () => [1, 0.75, 0.55, 0.4][QUALITA.livello] || 1;
+  const sstep = THREE.MathUtils.smoothstep;
+  const dataTesto = t => new Date(J2000 + t * 86400000).toLocaleDateString('it-IT', {day: 'numeric', month: 'long', year: 'numeric'});
+  const oraTesto = t => new Date(J2000 + t * 86400000).toLocaleTimeString('it-IT', {hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome'});
+  const quanti = (n, uno, tanti) => n === 1 ? '1 ' + uno : numIt(n, 0) + ' ' + tanti;
+  const fraTesto = g => { g = Math.abs(g); return g < 1 / 24 ? quanti(Math.max(1, Math.round(g * 1440)), 'minuto', 'minuti') : g < 1.5 ? quanti(Math.round(g * 24), 'ora', 'ore') : g < 60 ? quanti(Math.round(g), 'giorno', 'giorni') : g < 730 ? quanti(Math.round(g / 30.44), 'mese', 'mesi') : quanti(Math.round(g / 365.25), 'anno', 'anni'); };
+  const conArt = n => n === 'Terra' ? 'la Terra' : n === 'Luna' ? 'la Luna' : n;   // "la Luna copre..."
+  const pctTesto = p => (p === 1 || p === 11 || String(p)[0] === '8' ? "l'" : 'il ') + p + '%';   // "l'83%", "il 41%"
+  function texRadiale(stop){
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+    const x = cv.getContext('2d'), gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    for (const [k, c] of stop) gr.addColorStop(k, c);
+    x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(cv);
+  }
+  function sprite(tex, colore){
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, color: colore || 0xffffff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true}));
+    s.visible = false; s.frustumCulled = false; scene.add(s); return s;
+  }
+  const TEX_GLOW = texRadiale([[0, 'rgba(255,255,255,1)'], [0.15, 'rgba(255,255,255,.55)'], [0.45, 'rgba(255,255,255,.12)'], [1, 'rgba(255,255,255,0)']]);
+  // le cose lontanissime o enormi si disegnano più vicine e più piccole, tutto rimpicciolito attorno alla telecamera:
+  // nel cielo hanno la stessa grandezza e forma (anche se ci sei dentro). Serve perché oltre un milione di milioni di
+  // metri la scheda video non riesce più a sfumare i colori dentro i triangoli (numeri troppo piccoli: ogni triangolo
+  // esce di un colore solo, "a quadretti"). limite = distanza massima a cui si disegna (10 milioni di km se non detto).
+  function mettiLontano(o, centro, scala, limite){
+    _q.subVectors(centro, camera.position);
+    const lim = limite || 1e10, d = _q.length(), k = d + scala > lim ? lim / (d + scala) : 1;
+    o.position.copy(camera.position).addScaledVector(_q, k);
+    o.scale.setScalar(scala * k);
+    return k;
+  }
+  // nel cielo: alla distanza del bagliore del Sole, in una direzione (vettore del mondo dalla telecamera)
+  function nelCielo(o, dir, grandezza){
+    const dist = 19000 * cielo.scale.x;
+    o.position.copy(camera.position).addScaledVector(dir, dist);
+    o.scale.setScalar(dist * grandezza);
+  }
+
+  // =================== 1. ECLISSI ===================
+  function copre(a, b, d){   // come eclCop nello shader: parte del disco a coperta dal disco b
+    if (d >= a + b) return 0;
+    if (d <= Math.abs(a - b)) return b >= a ? 1 : b * b / (a * a);
+    const a2 = a * a, b2 = b * b, d2 = d * d;
+    const x = Math.max(-1, Math.min(1, (d2 + a2 - b2) / (2 * d * a))), y = Math.max(-1, Math.min(1, (d2 + b2 - a2) / (2 * d * b)));
+    const ar = a2 * Math.acos(x) + b2 * Math.acos(y) - 0.5 * Math.sqrt(Math.max(0, (-d + a + b) * (d + a - b) * (d - a + b) * (d + a + b)));
+    return Math.max(0, Math.min(1, ar / (Math.PI * a2)));
+  }
+  const info = {a: 0, b: 0};
+  function copertura(P, S, rS, O, rO){   // quanta parte della stella (S, rS) è nascosta dal corpo (O, rO) vista da P
+    _a.subVectors(S, P); const dS = _a.length(); _a.divideScalar(dS);
+    _b.subVectors(O, P); const dO = _b.length();
+    if (dO < rO * 1.02 || dO > dS) return 0;
+    _b.divideScalar(dO); const c = _a.dot(_b); if (c <= 0) return 0;
+    info.a = Math.asin(Math.min(1, rS / dS)); info.b = Math.asin(Math.min(1, rO / dO));
+    return copre(info.a, info.b, Math.atan2(_c.crossVectors(_a, _b).length(), c));
+  }
+  // l'ombra (con la penombra) del corpo O arriva fino al corpo B (o al punto B con rB = 0)?
+  function tocca(S, rS, O, rO, B, rB){
+    _d.subVectors(O, S); const Ds = _d.length(); _d.divideScalar(Ds);
+    _e.subVectors(B, O); const lungo = _e.dot(_d);
+    if (lungo <= -rB) return false;
+    const perp = _e.addScaledVector(_d, -lungo).length();
+    return perp < rO + Math.max(0, lungo) * (rS + rO) / Ds + rB;
+  }
+  const scelti = [], figli = new Map(), candidati = [];
+  let visQui = 1, coperQui = 0, chiCopre = null, totaleQui = false, buioCielo = 0;
+  const corona = (function(){   // la corona del Sole: si vede solo durante l'eclissi totale
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const x = cv.getContext('2d'), rnd = generatore(4242);
+    // (il disco della Luna, nero, copre il centro: il bordo del Sole è a 18 px dal centro su 128)
+    let gr = x.createRadialGradient(128, 128, 14, 128, 128, 128);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.06, 'rgba(255,255,255,1)'); gr.addColorStop(0.16, 'rgba(235,242,255,.6)');
+    gr.addColorStop(0.32, 'rgba(210,225,255,.2)'); gr.addColorStop(0.6, 'rgba(190,205,255,.05)'); gr.addColorStop(1, 'rgba(180,200,255,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 256, 256);
+    x.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 70; i++){   // pennacchi: raggi sottili che escono dal bordo, più lunghi vicino all'equatore del Sole
+      const a = rnd() * Math.PI * 2, eq = Math.pow(Math.abs(Math.cos(a)), 2), L = 25 + rnd() * 80 * (0.3 + eq), w = 0.015 + rnd() * 0.05;
+      const g2 = x.createLinearGradient(128 + Math.cos(a) * 18, 128 + Math.sin(a) * 18, 128 + Math.cos(a) * (18 + L), 128 + Math.sin(a) * (18 + L));
+      g2.addColorStop(0, 'rgba(235,240,255,.3)'); g2.addColorStop(1, 'rgba(235,240,255,0)');
+      x.fillStyle = g2; x.beginPath(); x.moveTo(128, 128);
+      x.arc(128, 128, 18 + L, a - w, a + w); x.closePath(); x.fill();
+    }
+    const s = sprite(new THREE.CanvasTexture(cv)); s.renderOrder = 2; return s;
+  })();
+  let copLuna = 0;   // quanta Luna è nell'ombra della Terra (0-1)
+  const avvisati = {};
+  // dopo un "Vai a vederla" gli annunci automatici aspettano che la scritta di arrivo sia stata letta (zitto);
+  // urgente = si dice lo stesso (il momento della totalità, lo scoppio della supernova)
+  let zittoFino = 0, tempoFotoPrec = NaN, saltoTempo = false;
+  const zitto = ms => { zittoFino = performance.now() + ms; };
+  function avvisaUnaVolta(chiave, testo, ms, ogni, urgente){
+    const ora = performance.now();
+    if (!urgente && ora < zittoFino) return;
+    if (avvisati[chiave] && ora - avvisati[chiave] < (ogni || 120000)) return;
+    avvisati[chiave] = ora; avviso(testo, ms || 6000);
+  }
+  // Quale stella fa l'ombra. Nel Sistema solare e nei sistemi con una stella sola è lei. Nei sistemi con più stelle è
+  // quella che qui dà più luce; le altre continuano a illuminare (quota = la parte della luce che viene da lei), quindi
+  // un'eclissi totale lì non fa buio del tutto. Se nessuna dà almeno i 3/4 della luce le ombre non si disegnano.
+  const fonte = {S: null, rS: 1, quota: 1, col: null, nome: '', bagl: null};
+  function stellaCheFaOmbra(){
+    const f = fonte;
+    f.S = posStella(); f.rS = (STELLA && STELLA.raggio) || SOLE.raggio; f.quota = 1;
+    f.col = (STELLA && STELLA.col) || null; f.nome = STELLA ? STELLA.nome : 'Sole'; f.bagl = bagliore;
+    if (sistema && multiplaQui()){
+      let tot = 0, fM = 0, cM = null, iM = 0;
+      for (let i = 0; i < corpiSistema.length; i++){
+        const c = corpiSistema[i]; if (!c.stella) break;   // le stelle sono le prime della lista
+        const l = lumCorpo(c) / Math.max(pos.distanceToSquared(c.w), 4 * c.raggio * c.raggio);
+        tot += l; if (l > fM){ fM = l; cM = c; iM = i; }
+      }
+      f.quota = tot > 0 && cM ? fM / tot : 0;
+      if (cM){
+        f.S = cM.w; f.rS = cM.raggio; f.nome = cM.nome;
+        if (iM){ f.col = cM.col || f.col; f.bagl = baglioriCompagne[iM - 1] || null; }   // una compagna: il suo colore e il suo bagliore
+      }
+    }
+    return f;
+  }
+  let baglSpento = null;
+  function ombre(){
+    const U = U_ECLISSI, corpi = corpiAttivi(), cam = camera.position;
+    const F = stellaCheFaOmbra(), S = F.S, rS = F.rS, quota = F.quota;
+    figli.clear(); candidati.length = 0;
+    if (quota >= 0.75) for (const c of corpi) if (c && c.padreC){ if (!figli.has(c.padreC)) figli.set(c.padreC, []); figli.get(c.padreC).push(c); }
+    if (quota >= 0.75) for (const O of corpi){
+      if (!O || O.sole || O.stella || O.cometa || !O.w || !(O.raggio > 0) || !isFinite(O.w.x)) continue;
+      let meglio = tocca(S, rS, O.w, O.raggio, cam, 0) ? 10 : 0;
+      const prova = B => {
+        if (!B || B === O || !B.w || B.sole || B.stella || !tocca(S, rS, O.w, O.raggio, B.w, B.raggio)) return;
+        // conta solo se si vedrebbe (sennò la scheda video lavora per niente, per esempio per le lune piccole di Giove):
+        const dCB = Math.max(1, cam.distanceTo(B.w)), k = B.raggio / dCB;
+        if (k < 0.002) return;                                   // chi riceve l'ombra è più piccolo di un pixel e mezzo
+        const dOB = Math.max(1, O.w.distanceTo(B.w) - B.raggio), aS = rS / Math.max(1, S.distanceTo(B.w)), aO = O.raggio / dOB;
+        if (aO * aO < 0.02 * aS * aS) return;                    // coprirebbe meno del 2% della stella
+        if (B.raggio > O.raggio && (O.raggio + dOB * aS) / Math.max(1, dCB - B.raggio) < 0.004) return;   // macchia d'ombra di un paio di pixel
+        if (k > meglio) meglio = k;
+      };
+      prova(O.padreC);
+      const f = figli.get(O); if (f) for (const B of f) prova(B);
+      if (meglio > 0) candidati.push([meglio, O]);
+    }
+    candidati.sort((x, y) => y[0] - x[0]);
+    scelti.length = 0;
+    for (let i = 0; i < candidati.length && i < 4; i++) scelti.push(candidati[i][1]);
+    U.eclN.value = scelti.length;
+    if (scelti.length){
+      U.eclRS.value = rS; U.eclQ.value = quota;
+      U.eclS.value.copy(S).applyMatrix4(camera.matrixWorldInverse);
+      scelti.forEach((O, i) => {
+        _p.copy(O.w).applyMatrix4(camera.matrixWorldInverse);
+        U.eclO.value[i].set(_p.x, _p.y, _p.z, O.raggio);
+        U.eclA.value[i] = O.terra ? 1 : O.ariaU || O.atmosfera ? 0.45 : 0;
+      });
+    }
+    // dove sei tu: quanta stella vedi (per la luce sul personaggio, il cielo, la corona)
+    visQui = 1; coperQui = 0; chiCopre = null; totaleQui = false;
+    for (const O of scelti){
+      const k = copertura(cam, S, rS, O.w, O.raggio);
+      if (k > coperQui){ coperQui = k; chiCopre = O; totaleQui = info.b >= info.a * 0.995; }
+      visQui *= 1 - k;
+    }
+    const visStella = visQui;             // quanta se ne vede di quella stella
+    visQui = 1 - quota * (1 - visQui);    // quanta luce resta in tutto (le altre stelle del sistema non sono coperte)
+    // il corpo con l'aria in cui sei (la Terra o un pianeta col cielo): il cielo si spegne e si vedono le stelle
+    const suAria = forzaCieloVera() < 0.95;
+    buioCielo = suAria ? sstep(1 - visQui, 0.75, 0.995) : 0;
+    bagliore.material.opacity = 1;
+    if (baglSpento){ baglSpento.material.opacity = 1; baglSpento = null; }
+    if (visQui < 1){
+      sole.intensity *= visQui;
+      luceAmbiente.intensity = AMB0 * (0.3 + 0.7 * visQui);
+      if (F.bagl){
+        F.bagl.material.opacity = Math.pow(visStella, 0.6); baglSpento = F.bagl;
+        if (coperQui > 0) F.bagl.scale.multiplyScalar(1 - 0.78 * sstep(coperQui, 0, 0.06));   // si vede la Luna che "morde" il Sole
+      }
+    } else luceAmbiente.intensity = AMB0;
+    // corona: solo se il corpo copre tutto il disco
+    const kC = totaleQui ? sstep(coperQui, 0.985, 0.9995) : 0;
+    corona.visible = kC > 0.01;
+    if (corona.visible){
+      mettiLontano(corona, S, rS * 14.2, 3e11);   // 14,2 raggi: il bordo del disco cade a 18 px su 256
+      corona.material.opacity = kC;
+      const cc = F.col || [1, 1, 1];
+      corona.material.color.setRGB(1.3 * (0.7 + 0.3 * cc[0]), 1.3 * (0.7 + 0.3 * cc[1]), 1.3 * (0.7 + 0.3 * cc[2]));
+    }
+    // avvisi
+    if (chiCopre && coperQui > 0.04 && inPartita){
+      const delS = STELLA.sole ? 'del Sole' : 'di ' + F.nome, tuttoS = STELLA.sole ? 'tutto il Sole' : 'tutta la stella ' + F.nome;
+      const chi = conArt(chiCopre.nome), pct = Math.round(coperQui * 100);
+      const daLuna = chiCopre === LUNA && !suCorpo;
+      if (totaleQui && coperQui > 0.999) avvisaUnaVolta('tot' + chiCopre.nome, daLuna ? 'Eclissi totale di Sole! Il cielo è buio, si vedono le stelle e la corona del Sole' : `Eclissi totale: ${chi} copre ${tuttoS}`, 7000, 0, true);
+      else if (!totaleQui && coperQui > 0.5 && info.b < info.a && coperQui > (info.b / info.a) * (info.b / info.a) * 0.97) avvisaUnaVolta('anu' + chiCopre.nome, `Eclissi anulare: ${chi} è più piccola ${delS} e resta un anello di fuoco`, 7000, 0, true);
+      else avvisaUnaVolta('par' + chiCopre.nome, `Eclissi${daLuna ? ' di Sole' : ''}: ${chi} copre ${pctTesto(pct)} ${delS}`, 5000);
+    }
+    // eclissi di Luna vista dalla Terra (o dalla Luna)
+    copLuna = 0;
+    if (!sistema && inPartita){
+      const dT = cam.length();
+      if (dT < 60 * R || cam.distanceTo(LUNA.w) < 20 * LUNA.raggio){
+        // quanta parte del disco della Luna è dentro l'ombra piena della Terra (un po' più larga per via dell'aria)
+        _a.subVectors(TERRA.w, SOLE.w); const dTS = _a.length(); _a.divideScalar(dTS);
+        _b.subVectors(LUNA.w, TERRA.w); const lungo = _b.dot(_a);
+        const k = lungo > 0 ? copre(LUNA.raggio, 1.02 * (TERRA.raggio - (SOLE.raggio - TERRA.raggio) * lungo / dTS), _b.addScaledVector(_a, -lungo).length()) : 0;
+        copLuna = k;
+        if (k > 0.999) avvisaUnaVolta('lunaTot', 'Eclissi totale di Luna: la Luna è tutta nell\'ombra della Terra e diventa color rame', 7000, 600000, true);
+        else if (k > 0.05) avvisaUnaVolta('lunaPar', `Eclissi di Luna: l'ombra della Terra copre ${pctTesto(Math.round(k * 100))} della Luna`, 6000, 600000);
+      }
+    }
+  }
+  // le stelle si vedono anche di giorno quando un'eclissi totale spegne il cielo
+  const forzaCieloVera = forzaCielo;
+  forzaCielo = function(){ const f = forzaCieloVera(); return f + (1 - f) * buioCielo; };
+
+  // =================== 2. PREVISIONE DELLE ECLISSI (moto vero di Luna e Terra del gioco) ===================
+  const MESE = 29.530588853, NUOVA0 = 5.0977;   // mese lunare e prima luna nuova media dopo J2000 (6 gennaio 2000)
+  function geo(t, sol, lun){   // Sole e Luna visti dalla Terra al giorno t (piano dell'eclittica del gioco, metri)
+    const [N, i, w, a, e, M] = elementi(TERRA, t);
+    puntoOrbita(N, i, w, a, e, anomaliaEccentrica(M, e), sol).negate();
+    posLuna(t, lun);
+  }
+  const lon = v => Math.atan2(-v.z, v.x);
+  const giro = x => { x = (x + Math.PI) % (2 * Math.PI); return (x < 0 ? x + 2 * Math.PI : x) - Math.PI; };
+  function allineamento(t, quale){   // luna nuova (0) o piena (π) più vicina a t
+    for (let k = 0; k < 8; k++){ geo(t, _s, _l); t -= giro(lon(_l) - lon(_s) - quale) / 0.2128; }
+    return t;
+  }
+  function misuraSole(t){   // eclissi di Sole: distanza dell'asse dell'ombra della Luna dal centro della Terra
+    geo(t, _s, _l);
+    _a.subVectors(_l, _s); const Ds = _a.length(); _a.divideScalar(Ds);
+    const lungo = -_l.dot(_a), perp = _b.copy(_l).addScaledVector(_a, lungo).length();
+    return {perp, lungo, Ds};
+  }
+  function misuraLuna(t){   // eclissi di Luna: distanza della Luna dall'asse dell'ombra della Terra
+    geo(t, _s, _l);
+    _a.copy(_s).negate(); const Ds = _a.length(); _a.divideScalar(Ds);
+    const lungo = _l.dot(_a), perp = _b.copy(_l).addScaledVector(_a, -lungo).length();
+    return {perp, lungo, Ds};
+  }
+  function minimo(f, t){   // ricerca del momento in cui la distanza è minima (sezione aurea, ±8 ore)
+    let a = t - 0.35, b = t + 0.35; const g = 0.618034;
+    let c = b - g * (b - a), d = a + g * (b - a), fc = f(c).perp, fd = f(d).perp;
+    for (let k = 0; k < 40; k++){
+      if (fc < fd){ b = d; d = c; fd = fc; c = b - g * (b - a); fc = f(c).perp; }
+      else { a = c; c = d; fc = fd; d = a + g * (b - a); fd = f(d).perp; }
+    }
+    return (a + b) / 2;
+  }
+  // la rotazione vera della Terra a quell'ora (così l'ombra passa sopra i posti veri)
+  function angoloVero(t){
+    geo(t, _s, _l);
+    const lam = lon(_s), ra = Math.atan2(Math.sin(lam) * Math.cos(EPS), Math.cos(lam));
+    const gmst = (280.46061837 + 360.98564736629 * t) * GRADI;
+    const subLon = giro(ra - gmst) / GRADI;
+    const lon0 = latLon(_c.copy(_s).applyQuaternion(qEclittica))[1];
+    return ((((lon0 - subLon) * GRADI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  }
+  function qMondoA(ang, out){ return out.setFromAxisAngle(SU_MONDO, -ang).multiply(qEclittica); }
+  function regione(lat, lo){
+    const mare = eMare(lat, lo);
+    if (lat < -62) return mare ? 'Oceano Antartico' : 'Antartide';
+    if (lat > 68 && mare) return 'Mar Glaciale Artico';
+    if (!mare){
+      if (lat > 35 && lat < 72 && lo > -25 && lo < 40) return 'Europa';
+      if (lat > -36 && lat < 37.5 && lo > -18 && lo < 52) return lat > 12 && lo > 33 ? 'Medio Oriente' : 'Africa';
+      if (lat > 59 && lo > -75 && lo < -10) return 'Groenlandia';
+      if (lat > 7 && lo > -170 && lo < -50) return 'Nord America';
+      if (lat > -57 && lat < 13 && lo > -82 && lo < -34) return 'Sud America';
+      if (lat > -48 && lat < -9 && lo > 112 && lo < 180) return 'Australia';
+      if (lo > 26 || lo < -168) return 'Asia';
+      return 'terra ferma';
+    }
+    if (lo > 20 && lo < 120 && lat < 25) return 'Oceano Indiano';
+    if (lo > 30 && lo < 45 && lat > 30 && lat < 47) return 'Mar Nero e Mediterraneo';
+    if (lo > -6 && lo < 36 && lat > 30 && lat < 46) return 'Mar Mediterraneo';
+    if (lo > -80 && lo < 20) return 'Oceano Atlantico';
+    return 'Oceano Pacifico';
+  }
+  const latLonTesto = (la, lo) => `${numIt(Math.abs(la), 1)}° ${la >= 0 ? 'N' : 'S'}, ${numIt(Math.abs(lo), 1)}° ${lo >= 0 ? 'E' : 'O'}`;
+  const qE = new THREE.Quaternion();
+  function eclisseSole(tN){
+    const t = minimo(misuraSole, tN), m = misuraSole(t);
+    const rL = LUNA.raggio, rS = SOLE.raggio, rP = rL + m.lungo * (rS + rL) / m.Ds;
+    if (m.perp > R + rP) return null;
+    const centrale = m.perp < R;
+    let tipo = 'parziale';
+    if (centrale){
+      const suolo = m.lungo - Math.sqrt(Math.max(0, R * R - m.perp * m.perp)), rU = rL - suolo * (rS - rL) / m.Ds;
+      tipo = rU > 0 ? 'totale' : 'anulare';
+    }
+    // dove: la Terra girata come quel giorno vero
+    const ang = angoloVero(t); qMondoA(ang, qE);
+    geo(t, _s, _l); _s.applyQuaternion(qE); _l.applyQuaternion(qE);
+    _a.subVectors(_l, _s).normalize();
+    const b = _l.dot(_a), cc = _l.lengthSq() - R * R, D = b * b - cc;
+    if (D > 0) _p.copy(_l).addScaledVector(_a, -b - Math.sqrt(D));
+    else _p.copy(_l).addScaledVector(_a, -b).setLength(R);   // parziale: il punto della Terra più vicino all'ombra
+    const [la, lo] = latLon(_p);
+    const nome = {totale: 'Eclissi totale di Sole', anulare: 'Eclissi anulare di Sole', parziale: 'Eclissi parziale di Sole'}[tipo];
+    return {tipo: 'sole', sotto: tipo, t, nome, lat: la, lon: lo, dove: regione(la, lo),
+            nota: tipo === 'parziale' ? 'la Luna copre solo una parte del Sole' : tipo === 'totale' ? 'il giorno diventa notte per qualche minuto' : 'resta un anello di fuoco attorno alla Luna'};
+  }
+  function eclisseLuna(tP){
+    const t = minimo(misuraLuna, tP), m = misuraLuna(t), rL = LUNA.raggio, rS = SOLE.raggio, Ra = R * 1.02;
+    const rU = Ra - m.lungo * (rS - R) / m.Ds, rP = Ra + m.lungo * (rS + R) / m.Ds;
+    let tipo = null;
+    if (m.perp + rL < rU) tipo = 'totale'; else if (m.perp - rL < rU) tipo = 'parziale'; else if (m.perp - rL < rP) tipo = 'penombra';
+    if (!tipo) return null;
+    const ang = angoloVero(t); qMondoA(ang, qE);
+    geo(t, _s, _l); _l.applyQuaternion(qE);
+    const [la, lo] = latLon(_l);
+    const nome = {totale: 'Eclissi totale di Luna', parziale: 'Eclissi parziale di Luna', penombra: 'Eclissi di Luna di penombra'}[tipo];
+    return {tipo: 'luna', sotto: tipo, t, nome, lat: la, lon: lo, dove: regione(la, lo),
+            nota: tipo === 'totale' ? 'la Luna diventa rossa, si vede da metà della Terra' : tipo === 'parziale' ? 'l\'ombra della Terra morde una parte della Luna' : 'la Luna si scurisce appena'};
+  }
+  let listaEclissi = [], calcolataDa = NaN;
+  function prossimeEclissi(){
+    if (Math.abs(tempoGiorni - calcolataDa) < 5 && listaEclissi.length) return listaEclissi.filter(e => e.t > tempoGiorni - 0.1);
+    calcolataDa = tempoGiorni;
+    const k0 = Math.floor((tempoGiorni - NUOVA0) / MESE) - 1, out = [];
+    for (let k = k0; k < k0 + 62 && out.length < 14; k++){
+      const tN = allineamento(NUOVA0 + k * MESE, 0), tP = allineamento(NUOVA0 + (k + 0.5) * MESE, Math.PI);
+      for (const e of [eclisseSole(tN), eclisseLuna(tP)]) if (e && e.t > tempoGiorni - 0.1) out.push(e);
+    }
+    out.sort((a, b) => a.t - b.t);
+    listaEclissi = out;
+    return out;
+  }
+  // tempo rallentato durante un'eclissi scelta dal pannello (poi torna da solo come prima)
+  let fineEvento = 0;
+  const elTempo = document.createElement('div');
+  elTempo.id = 'tempoEvento';
+  elTempo.style.cssText = 'position:fixed;left:50%;top:44px;transform:translateX(-50%);color:#ffe7b8;background:rgba(40,25,0,.65);padding:5px 14px;border-radius:8px;font-size:14px;pointer-events:none;display:none;z-index:4';
+  document.body.appendChild(elTempo);
+  let sistemaEvento = null, inizioEvento = 0;   // dove vale (id della stella, null = Sistema solare) e da quando: se te ne vai, o carichi un'altra partita, finisce
+  const idSistema = () => sistema ? sistema.id : null;
+  function tempoEvento(min, fine, testo){
+    window.durataEvento = min; fineEvento = fine; sistemaEvento = idSistema(); inizioEvento = tempoGiorni;
+    elTempo.textContent = '⏱ ' + testo + ' · torna normale da solo (o Z → "Tempo normale")';
+    elTempo.style.display = 'block';
+  }
+  function tempoNormale(){ window.durataEvento = 0; fineEvento = 0; elTempo.style.display = 'none'; eventoLuna = false; elLuna.style.display = 'none'; }
+  // eclissi di Luna scelta dal pannello: da terra la Luna è larga pochi pixel, un cerchietto dice dov'è
+  let eventoLuna = false;
+  const elLuna = document.createElement('div');
+  elLuna.style.cssText = 'position:fixed;left:0;top:0;width:46px;height:46px;margin:-24px 0 0 -24px;border:1.5px solid rgba(255,205,160,.7);border-radius:50%;pointer-events:none;display:none;z-index:4';
+  elLuna.innerHTML = '<span style="position:absolute;left:54px;top:13px;white-space:nowrap;color:#ffdcb8;font-size:13px;font-weight:bold;text-shadow:0 0 4px #000,0 0 2px #000"></span>';
+  document.body.appendChild(elLuna);
+  function segnoLuna(){
+    let vedi = eventoLuna && inPartita && !sistema;
+    if (vedi){
+      _a.copy(LUNA.w).applyMatrix4(camera.matrixWorldInverse);
+      const t = Math.tan(camera.fov * GRADI / 2), px = LUNA.raggio / Math.max(1, -_a.z) / t * innerHeight * 0.5;
+      const sx = _a.x / -_a.z / (t * camera.aspect), sy = _a.y / -_a.z / t;
+      vedi = _a.z < 0 && px < 17 && Math.abs(sx) < 0.97 && Math.abs(sy) < 0.95;
+      if (vedi){
+        elLuna.style.transform = `translate(${((sx * 0.5 + 0.5) * innerWidth).toFixed(1)}px, ${((-sy * 0.5 + 0.5) * innerHeight).toFixed(1)}px)`;
+        const testo = copLuna > 0.999 ? 'Luna: eclissi totale' : copLuna > 0.02 ? 'Luna: ' + pctTesto(Math.round(copLuna * 100)).replace(/^(il |l')/, '') + ' nell\'ombra' : 'Luna';
+        if (elLuna.firstChild.textContent !== testo) elLuna.firstChild.textContent = testo;
+      }
+    }
+    elLuna.style.display = vedi ? 'block' : 'none';
+  }
+  // in volo, fermo, guardando un punto del mondo (un po' più in basso, così il personaggio non lo copre)
+  // (la telecamera sta dietro e sopra il personaggio e guarda 16° più in basso di lui: con giu = -4° e lato = 25°
+  // quello che guardi sta un po' sopra e a destra del personaggio)
+  function guardaVerso(bersaglio, giu, lato){
+    _a.subVectors(bersaglio, pos).normalize();
+    _b.copy(pos).normalize();
+    if (Math.abs(_a.dot(_b)) > 0.97 || !(pos.lengthSq() > 0)) _b.set(0, 1, 0).applyQuaternion(orient);
+    _b.addScaledVector(_a, -_b.dot(_a)).normalize();
+    if (lato){ _c.crossVectors(_b, _a); _a.multiplyScalar(Math.cos(lato)).addScaledVector(_c, Math.sin(lato)).normalize(); }
+    if (giu){ _c.copy(_a); _a.multiplyScalar(Math.cos(giu)).addScaledVector(_b, -Math.sin(giu)); _b.multiplyScalar(Math.cos(giu)).addScaledVector(_c, Math.sin(giu)); }
+    _c.crossVectors(_b, _a);
+    orient.setFromRotationMatrix(mTmp.makeBasis(_c, _b, _a));
+    assiVolo();
+    rif.copy(_a); guarda.copy(_a); su.copy(_b);
+    volo = true; aTerra = false; velSu = 0; velV.set(0, 0, 0); spintaVolo = 1; tVoloContinuo = 0;
+  }
+  // quanto è lunga la nave su cui sei (0 = sei senza nave): serve a non arrivare troppo vicino alle cose
+  function nave(){
+    try { const n = typeof navi !== 'undefined' && navi.stato(); return n && n.N && n.modo ? Math.max(n.N.D.dim.x, n.N.D.dim.y, n.N.D.dim.z) : 0; } catch (e){ return 0; }
+  }
+  function dopo(testo, ms){ zitto(2600 + ms); setTimeout(() => avviso(testo, ms), 2600); }   // dopo l'avviso "Nuovo sistema visitato" del gioco
+  function dopoSalto(){
+    for (const k in tasti) tasti[k] = false;
+    mouseX = mouseY = 0;
+    aggiornaVicine(true);
+    if (typeof cieloStelle !== 'undefined' && cieloStelle.gFatto) cieloStelle.gFatto[0] = NaN;
+    if (typeof cieloLontano !== 'undefined') cieloLontano.daRifare = true;
+    ultimoTesto = ''; orologio.getDelta();
+  }
+  function vaiEclissi(e){
+    const sol = e.tipo === 'sole';
+    const t = e.t - (sol ? 0.0042 : 0.052);   // arrivi 6 minuti prima (Sole) o un'ora e un quarto prima (Luna)
+    const ang = angoloVero(t); qMondoA(ang, qE);
+    // dove: sotto l'ombra (Sole) o in un posto di notte con la Luna alta 45° (Luna)
+    const [la, lo] = [e.lat, e.lon];
+    direzioneDa(la, lo, _p);
+    if (!sol){   // 45° più verso l'equatore: la Luna non è proprio sulla testa (si vede meglio)
+      _q.set(0, 1, 0).cross(_p); if (_q.lengthSq() < 1e-6) _q.set(1, 0, 0); _q.normalize();
+      _p.applyAxisAngle(_q, (la > 0 ? 1 : -1) * 45 * GRADI);
+    }
+    _p.multiplyScalar(R + Math.max(400, 1.5 * nave()));
+    // come il teletrasporto: si torna nel Sistema solare e ci si sposta, senza toccare il resto della partita
+    // (niente applicaStato: rimetterebbe a zero sistemi visitati, nave e portali)
+    if (suoloDi) staccaSuolo();
+    suCorpo = null;
+    teletrasporto.trovaCorpo(TERRA);
+    tempoGiorni = t; angoloGiorno = ang; cielo.rotation.y = -angoloGiorno;
+    aggiornaSistema(); aggiornaSistema();
+    pos.copy(_p);
+    if (sol) guardaVerso(SOLE.w, -4 * GRADI, 25 * GRADI);
+    else {   // il cielo gira: guardo dove sarà la Luna a metà tra l'arrivo e il massimo dell'eclissi
+      const tm = (t + e.t) / 2; geo(tm, _s, _l); _l.applyQuaternion(qMondoA(ang + 2 * Math.PI * (tm - t), qE));
+      guardaVerso(_d.copy(_l), -4 * GRADI, 25 * GRADI);
+    }
+    dopoSalto();
+    if (sol) tempoEvento(1440, e.t + 0.006, 'Tempo come nella realtà per l\'eclissi');
+    else { tempoEvento(60, e.t + 0.09, 'Tempo rallentato per l\'eclissi (1 giorno = 1 ora)'); eventoLuna = true; }
+    avviso(`${e.nome}: ${dataTesto(e.t)} alle ${oraTesto(e.t)} (ora italiana) · ${e.dove}. ${sol ? 'Guarda il Sole: la Luna sta per coprirlo' : 'Guarda la Luna: sta entrando nell\'ombra della Terra'}`, 9000);
+    zitto(9000);
+  }
+
+  // =================== 3. COMETE ===================
+  const COMETE = CORPI.filter(c => c.cometa);
+  const vsTail = `#include <common>
+    #include <logdepthbuf_pars_vertex>
+    attribute vec2 st; attribute float vic; varying vec2 vSt; varying float vVic;
+    void main(){ vSt = st; vVic = vic; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    #include <logdepthbuf_vertex>
+    }`;
+  const fsTail = GLSL_RUMORE + `uniform vec3 colore; uniform float forza; uniform float tempo; uniform float gas;
+    varying vec2 vSt; varying float vVic;
+    #include <logdepthbuf_pars_fragment>
+    void main(){
+      #include <logdepthbuf_fragment>
+      float s = vSt.x, x = vSt.y;
+      float lungo = pow(1.0 - s, gas > 0.5 ? 1.3 : 2.0) * smoothstep(0.0, 0.025, s);
+      float largo = exp(-x * x * (gas > 0.5 ? 5.0 : 2.6));
+      float righe = gas > 0.5 ? 0.45 + 0.75 * rNoise(vec3(x * 9.0, s * 3.0 - tempo * 0.15, 1.7)) * rNoise(vec3(x * 23.0, s * 1.5, 4.1))
+                              : 0.75 + 0.35 * rNoise(vec3(x * 4.0 + s * 6.0, s * 10.0, 2.3));
+      float a = forza * lungo * largo * righe * vVic;
+      if (a < 0.002) discard;
+      gl_FragColor = vec4(colore, a);
+    }`;
+  const NC = 40;   // punti lungo ogni coda
+  function nuovaCoda(colore, gas){
+    const g = new THREE.BufferGeometry(), n = NC * 2;
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    const st = new Float32Array(n * 2), idx = [];
+    for (let k = 0; k < NC; k++){ st[4*k] = st[4*k+2] = k / (NC - 1); st[4*k+1] = -1; st[4*k+3] = 1; if (k < NC - 1) idx.push(2*k, 2*k+1, 2*k+2, 2*k+1, 2*k+3, 2*k+2); }
+    g.setAttribute('st', new THREE.BufferAttribute(st, 2)); g.setIndex(idx);
+    g.setAttribute('vic', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1));
+    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({uniforms: {colore: {value: new THREE.Color(colore)}, forza: {value: 0}, tempo: {value: 0}, gas: {value: gas ? 1 : 0}},
+      vertexShader: vsTail, fragmentShader: fsTail, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide}));
+    m.frustumCulled = false; m.visible = false; m.renderOrder = 4; scene.add(m);
+    return m;
+  }
+  const TEX_CHIOMA = texRadiale([[0, 'rgba(255,255,255,1)'], [0.06, 'rgba(240,255,250,.9)'], [0.25, 'rgba(190,240,225,.3)'], [0.6, 'rgba(160,220,210,.07)'], [1, 'rgba(150,210,200,0)']]);
+  for (const c of COMETE){
+    c.codaGas = nuovaCoda(0x7fb6ff, true);
+    c.codaPolvere = nuovaCoda(0xfff0d6, false);
+    c.chioma = sprite(TEX_CHIOMA, 0xd8fff4);
+    c.chioma.renderOrder = 4;
+  }
+  // a che distanza dal Sole (UA) e quanto è accesa: sotto 5 UA comincia, più vicina più forte
+  function attivita(c){
+    const r = _w.subVectors(c.l, SOLE.l).length() / UA;
+    return [r, (1 - sstep(r, 1.4, 5.0)) * Math.min(2.6, 1 / Math.max(r, 0.2))];
+  }
+  function puntiCoda(m, testa, punti, larghezze){
+    const pa = m.geometry.attributes.position, va = m.geometry.attributes.vic, cam = camera.position;
+    for (let k = 0; k < NC; k++){
+      const P = punti[k], T = k < NC - 1 ? _a.subVectors(punti[k + 1], P) : _a.subVectors(P, punti[k - 1]);
+      _b.copy(testa).add(P).sub(cam);   // dalla telecamera al punto
+      _c.crossVectors(T, _b); if (_c.lengthSq() < 1e-20) _c.set(0, 1, 0); _c.normalize().multiplyScalar(larghezze[k]);
+      pa.setXYZ(2*k, P.x - _c.x, P.y - _c.y, P.z - _c.z); pa.setXYZ(2*k+1, P.x + _c.x, P.y + _c.y, P.z + _c.z);
+      const v = sstep(_b.length(), 0.8 * larghezze[k], 5 * larghezze[k]);   // da dentro la coda: si vede appena
+      va.setX(2*k, v); va.setX(2*k+1, v);
+    }
+    pa.needsUpdate = true; va.needsUpdate = true;
+  }
+  const puntiG = Array.from({length: NC}, V), puntiP = Array.from({length: NC}, V), largG = new Float32Array(NC), largP = new Float32Array(NC);
+  const annunciate = {};
+  function comete(dt, luceCielo){
+    const nelSolare = !sistema;
+    for (const c of COMETE){
+      const [r, f] = nelSolare ? attivita(c) : [99, 0];
+      const vis = nelSolare && f > 0.004 && c.w && isFinite(c.w.x);
+      c.codaGas.visible = c.codaPolvere.visible = c.chioma.visible = vis;
+      c.rUA = r;
+      // la riga dell'orbita (tasto O): solo per la cometa scelta come destinazione o accesa, sennò il cielo si riempie di righe
+      if (c.orbita) c.orbita.visible = obiettivo === c || c.attivita * f > 0.04;
+      if (!vis) continue;
+      const A = c.attivita * f;
+      // direzioni: via dal Sole (gas) e indietro lungo l'orbita (polvere)
+      _s.subVectors(c.w, SOLE.w).normalize();
+      const el = elementi(c, tempoGiorni + 0.05);
+      puntoOrbita(el[0], el[1], el[2], el[3], el[4], anomaliaEccentrica(el[5], el[4]), _l);
+      _l.add(SOLE.l).sub(c.l).applyQuaternion(qMondo);   // spostamento in 0,05 giorni, nel mondo
+      _e.copy(_l).addScaledVector(_s, -_l.dot(_s)); if (_e.lengthSq() < 1e-6) _e.set(0, 1, 0); _e.normalize();
+      const Lg = 0.12 * UA * A, Lp = 0.07 * UA * A;
+      const ondaT = performance.now() / 1000;
+      for (let k = 0; k < NC; k++){
+        const s = k / (NC - 1);
+        puntiG[k].copy(_s).multiplyScalar(Lg * s).addScaledVector(_e, -Lg * 0.012 * s * s + Lg * 0.004 * Math.sin(s * 9 - ondaT * 0.3) * s);
+        largG[k] = Lg * (0.006 + 0.035 * s) + 2e7 * Math.sqrt(A);
+        puntiP[k].copy(_s).multiplyScalar(Lp * s).addScaledVector(_e, -Lp * 0.55 * s * s);
+        largP[k] = Lp * (0.03 + 0.2 * Math.pow(s, 0.8)) + 3e7 * Math.sqrt(A);
+      }
+      c.codaGas.position.copy(c.w); c.codaPolvere.position.copy(c.w);
+      puntiCoda(c.codaGas, c.w, puntiG, largG); puntiCoda(c.codaPolvere, c.w, puntiP, largP);
+      const kVista = luceCielo * Math.min(1, 0.35 + 0.4 * A);
+      c.codaGas.material.uniforms.forza.value = 0.5 * kVista; c.codaGas.material.uniforms.tempo.value = ondaT;
+      c.codaPolvere.material.uniforms.forza.value = 0.42 * kVista;
+      // chioma: almeno qualche pixel, così da lontano è una "stella sfocata"
+      const Rc = 1.4e8 * Math.sqrt(A), dC = camera.position.distanceTo(c.w), lato = Math.max(2 * Rc, dC * 0.006);
+      c.chioma.position.copy(c.w); c.chioma.scale.setScalar(lato);
+      const kL = dC + Lg > 1e11 ? 1e11 / (dC + Lg) : 1;   // (precisione della scheda video, vedi mettiLontano)
+      c.codaGas.scale.setScalar(kL); c.codaPolvere.scale.setScalar(kL);
+      if (kL < 1){
+        _q.subVectors(c.w, camera.position).multiplyScalar(kL).add(camera.position);
+        c.codaGas.position.copy(_q); c.codaPolvere.position.copy(_q); c.chioma.position.copy(_q); c.chioma.scale.setScalar(lato * kL);
+      }
+      c.chioma.material.opacity = Math.min(1, luceCielo * (0.25 + 0.75 * Math.pow(2 * Rc / lato, 1.2)) * Math.min(1, 0.4 + A)) * (0.35 + 0.65 * sstep(dC, 0.3 * Rc, 2 * Rc));
+      // annuncio: una volta per ogni passaggio vicino al Sole
+      const giroN = Math.round((tempoGiorni - c.perielioJD + 2451545) / c.per);
+      if (r < 1.6 && inPartita && annunciate[c.nome] !== giroN){
+        annunciate[c.nome] = giroN;
+        if (performance.now() > 8000 && performance.now() > zittoFino && !saltoTempo) avviso(`☄ ${c.nome} è vicina al Sole: si vedono la chioma e le code (tasto Z per andarci)`, 7000);
+      }
+    }
+  }
+  function prossimoPerielio(c){
+    const el = elementi(c, tempoGiorni), M = ((el[5] % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    const n = 2 * Math.PI / c.per;   // radianti al giorno
+    return {fra: (2 * Math.PI - M) / n, fa: M / n};
+  }
+  function vaiCometa(c, salta){
+    tempoNormale();
+    if (salta) tempoGiorni = salta;
+    if (salta) aggiornaSistema();
+    obiettivo = c;
+    teletrasporto.vai();
+    // accesa: di lato, abbastanza lontano da vedere la chioma e le due code intere; spenta: vicino al nucleo
+    aggiornaSistema();
+    const [r, f] = attivita(c), Lg = 0.12 * UA * c.attivita * f, accesa = c.attivita * f > 0.04;
+    _s.subVectors(c.w, SOLE.w).normalize();   // verso cui vanno le code
+    _b.set(0, 1, 0).applyQuaternion(qMondo); _e.crossVectors(_s, _b).normalize();
+    if (accesa){
+      _p.copy(c.w).addScaledVector(_s, 0.3 * Lg);   // a metà delle code
+      pos.copy(_p).addScaledVector(_e, Math.max(3e7, 0.75 * Lg)).addScaledVector(_s, -0.2 * Lg);
+      guardaVerso(_p, -4 * GRADI, 22 * GRADI);
+      obiettivo = null;   // (il puntino azzurro coprirebbe la chioma; la cometa si ritrova nella mappa M)
+    } else {
+      const dN = c.raggio + 1.5 * nave();
+      pos.copy(c.w).addScaledVector(_s, -30 * dN).addScaledVector(_e, 20 * dN);
+      guardaVerso(c.w, -4 * GRADI, 22 * GRADI);
+    }
+    dopoSalto();
+    avviso(`${c.nome} (${c.descrCometa}) · a ${numIt(r, 2)} UA dal Sole` + (accesa ? ': le code vanno dalla parte opposta al Sole' : ': è lontana dal Sole, per ora è solo un sasso di ghiaccio scuro (ci puoi atterrare)'), 8000);
+    zitto(8000);
+  }
+
+  // =================== 4. PULSAR (lampi, fasci, nebulose) ===================
+  const PULSAR = FAMOSE.filter(s => s.pulsar);
+  const LARGO_FASCIO = 4 * GRADI;
+  // asse di rotazione: il fascio (inclinato di alfa) passa sopra il Sole, come per le pulsar vere che vediamo lampeggiare
+  for (const s of PULSAR){
+    const p = s.pulsar, rnd = generatore(hashStr(s.id + '|fasci')); rnd();
+    p.alfa = (25 + rnd() * 55) * GRADI;
+    const dS = new THREE.Vector3(SOLE_G[0] - s.G[0], SOLE_G[1] - s.G[1], SOLE_G[2] - s.G[2]).normalize();
+    const perp = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).cross(dS).normalize();
+    p.asse = dS.clone().applyAxisAngle(perp, p.alfa + (rnd() - 0.5) * 2 * GRADI).normalize();   // in coordinate della galassia
+    p.e1 = new THREE.Vector3().crossVectors(p.asse, perp).normalize(); p.e2 = new THREE.Vector3().crossVectors(p.asse, p.e1);
+    p.fase0 = rnd() * Math.PI * 2; p.lampo = 0; p.faseP = null;
+  }
+  function fascioG(p, fase, out){   // direzione del fascio (polo nord magnetico) in coordinate della galassia
+    return out.copy(p.asse).multiplyScalar(Math.cos(p.alfa)).addScaledVector(p.e1, Math.sin(p.alfa) * Math.cos(fase)).addScaledVector(p.e2, Math.sin(p.alfa) * Math.sin(fase));
+  }
+  const _vG = V(), _mG = V();
+  function lampoDa(p, vG, ora, dt){   // quanto lampeggia vista dalla direzione vG (dalla pulsar verso chi guarda)
+    if (!p.P) return 0;
+    const fase = p.fase0 + 2 * Math.PI * ora / p.P;
+    if (p.P < 2.2 * Math.max(dt, 1 / 120)){   // gira più veloce dei fotogrammi: un tremolio continuo se sei sulla strada dei fasci
+      const z = Math.acos(Math.max(-1, Math.min(1, vG.dot(p.asse)))), dz = Math.min(Math.abs(z - p.alfa), Math.abs(Math.PI - z - p.alfa));
+      return Math.exp(-Math.pow(dz / LARGO_FASCIO, 2)) * (0.55 + 0.45 * Math.random());
+    }
+    const f0 = p.faseP === null ? fase : p.faseP; p.faseP = fase;
+    let m = 0;
+    for (let k = 0; k <= 10; k++){   // il fascio è passato su di te in questo fotogramma?
+      fascioG(p, f0 + (fase - f0) * k / 10, _mG);
+      const c = Math.abs(_mG.dot(vG)), ang = Math.acos(Math.min(1, c));
+      m = Math.max(m, Math.exp(-Math.pow(ang / LARGO_FASCIO, 2)));
+    }
+    return m;
+  }
+  // nel cielo, da lontano: una stellina che lampeggia
+  const TEX_LAMPO = (function(){
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+    const x = cv.getContext('2d'), gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.08, 'rgba(230,240,255,.9)'); gr.addColorStop(0.3, 'rgba(170,200,255,.18)'); gr.addColorStop(1, 'rgba(150,180,255,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+    x.globalCompositeOperation = 'lighter'; x.fillStyle = 'rgba(220,235,255,.5)';
+    x.fillRect(0, 63, 128, 2); x.fillRect(63, 0, 2, 128);   // raggi a croce
+    return new THREE.CanvasTexture(cv);
+  })();
+  for (const s of PULSAR){ s.pulsar.spr = sprite(TEX_LAMPO, 0xdfe9ff); s.pulsar.spr.renderOrder = -1; }
+  // fasci 3D (vicino): coni sottili che girano; se girano più veloci dei fotogrammi, il "ventaglio" che spazzano
+  const vsCono = `#include <common>
+    #include <logdepthbuf_pars_vertex>
+    attribute float s; varying float vS; varying vec3 vN; varying vec3 vV;
+    void main(){ vS = s; vec4 p = modelViewMatrix * vec4(position, 1.0); vV = -p.xyz; vN = normalMatrix * normal; gl_Position = projectionMatrix * p;
+    #include <logdepthbuf_vertex>
+    }`;
+  const fsCono = `uniform vec3 colore; uniform float forza; varying float vS; varying vec3 vN; varying vec3 vV;
+    #include <logdepthbuf_pars_fragment>
+    void main(){
+      #include <logdepthbuf_fragment>
+      float bordo = abs(dot(normalize(vN), normalize(vV)));
+      float a = forza * pow(1.0 - vS, 1.4) * smoothstep(0.0, 0.02, vS) * (0.25 + 0.75 * bordo);
+      gl_FragColor = vec4(colore, a);
+    }`;
+  function geoCono(meta){   // cono con la punta in 0, lungo y fino a 1, mezza apertura "meta"
+    const nS = 24, nA = 32, P = [], N = [], S = [], I = [];
+    for (let i = 0; i <= nS; i++) for (let j = 0; j <= nA; j++){
+      const s = i / nS, th = j / nA * Math.PI * 2, r = Math.sin(meta), y = Math.cos(meta);
+      P.push(s * r * Math.cos(th), s * y, s * r * Math.sin(th));
+      N.push(Math.cos(th) * y, -r, Math.sin(th) * y); S.push(s);
+      if (i < nS && j < nA){ const a = i * (nA + 1) + j; I.push(a, a + nA + 1, a + 1, a + 1, a + nA + 1, a + nA + 2); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    g.setAttribute('s', new THREE.Float32BufferAttribute(S, 1)); g.setIndex(I);
+    return g;
+  }
+  function meshCono(g, colore){
+    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({uniforms: {colore: {value: new THREE.Color(colore)}, forza: {value: 0.3}},
+      vertexShader: vsCono, fragmentShader: fsCono, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide}));
+    m.frustumCulled = false; m.visible = false; m.renderOrder = 4; scene.add(m); return m;
+  }
+  const GEO_FASCIO = geoCono(LARGO_FASCIO);
+  const fasci = [meshCono(GEO_FASCIO, 0xbcd4ff), meshCono(GEO_FASCIO, 0xbcd4ff)];
+  let ventagli = null, ventagliDi = null;
+  const lampoVicino = sprite(TEX_LAMPO, 0xe6efff); lampoVicino.renderOrder = 5;
+  const _Y = new THREE.Vector3(0, 1, 0), _wO = V(), _wF = V(), _wP = V();
+  function dirMondo(G, dG, out){   // una direzione della galassia (dG) vista nel mondo
+    mondoDaG(G, _wP);
+    _gC[0] = G[0] + dG.x; _gC[1] = G[1] + dG.y; _gC[2] = G[2] + dG.z;
+    return mondoDaG(_gC, out).sub(_wP).normalize();
+  }
+  // resti di supernova: un guscio di gas che si allarga, più luminoso sul bordo (lo si guarda di taglio) e fatto a
+  // filamenti (rumore 3D sulla sfera). Uno solo per nebulosa: una sfera da 64×32, leggerissima.
+  const vsGuscio = `#include <common>
+    #include <logdepthbuf_pars_vertex>
+    varying vec3 vO; varying vec3 vN; varying vec3 vV;
+    void main(){ vO = position; vec4 p = modelViewMatrix * vec4(position, 1.0); vV = -p.xyz; vN = normalMatrix * normal; gl_Position = projectionMatrix * p;
+    #include <logdepthbuf_vertex>
+    }`;
+  // rumore con numeri interi esatti (polinomio di permutazione mod 289): uguale su ogni scheda video. Con l'altro
+  // rumore, sulle grandi superfici del guscio viste da dentro, si vedevano dei "quadretti" (arrotondamenti diversi
+  // tra un quadretto e quello accanto).
+  const GLSL_RUMORE_ESATTO = `
+float ePerm(float x){ return mod((x * 34.0 + 1.0) * x, 289.0); }
+float eHash(vec3 p){ p = mod(p, 289.0); return ePerm(ePerm(ePerm(p.x) + p.y) + p.z) * (1.0 / 289.0); }
+float eNoise(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(eHash(i), eHash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(eHash(i + vec3(0.0, 1.0, 0.0)), eHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+             mix(mix(eHash(i + vec3(0.0, 0.0, 1.0)), eHash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(eHash(i + vec3(0.0, 1.0, 1.0)), eHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z); }
+`;
+  const fsGuscio = GLSL_RUMORE_ESATTO + `uniform vec3 col1; uniform vec3 col2; uniform float forza; uniform float seme; uniform float freq; uniform float interno; uniform float limbo;
+    varying vec3 vO; varying vec3 vN; varying vec3 vV;
+    #include <logdepthbuf_pars_fragment>
+    void main(){
+      #include <logdepthbuf_fragment>
+      vec3 q = normalize(vO) * freq + seme;
+      float n = eNoise(q) * 0.5 + eNoise(q * 2.3 + 3.1) * 0.3 + eNoise(q * 5.3 + 7.7) * 0.2;
+      float fil = smoothstep(0.42, 0.72, n) * (0.55 + 0.45 * eNoise(q * 11.0));   // filamenti
+      float mu = abs(dot(normalize(vN), normalize(vV)));
+      float bordo = interno > 0.5 ? mu * mu : mix(1.0, 0.1 + 0.9 * pow(1.0 - mu, 2.2), limbo);   // il guscio visto di taglio è più luminoso
+      vec3 col = mix(col1, col2, smoothstep(0.35, 0.75, eNoise(q * 1.6 + 11.0)));
+      float a = forza * bordo * (interno > 0.5 ? 0.5 + 0.5 * n : 0.12 + 1.2 * fil);
+      if (a < 0.002) discard;
+      gl_FragColor = vec4(col, a);
+    }`;
+  const GEO_SFERA = new THREE.SphereGeometry(1, 64, 32);
+  function guscio(col1, col2, seme, freq, interno, limbo){
+    const m = new THREE.Mesh(GEO_SFERA, new THREE.ShaderMaterial({uniforms: {col1: {value: new THREE.Color(...col1)}, col2: {value: new THREE.Color(...col2)},
+      forza: {value: 0}, seme: {value: seme}, freq: {value: freq}, interno: {value: interno ? 1 : 0}, limbo: {value: limbo === undefined ? 0.9 : limbo}},
+      vertexShader: vsGuscio, fragmentShader: fsGuscio, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide}));
+    // come le stelle del cielo del gioco (puntiStelle): si disegna prima di pianeti, navi e personaggio, che lo coprono
+    m.frustumCulled = false; m.visible = false; m.renderOrder = -1.5; scene.add(m);
+    return m;
+  }
+  // [raggio (anni luce), forma (assi), colori del guscio, colore dell'interno (null = niente), forza, fin dove si vede (anni luce)]
+  const FORME = {
+    // (limbo: quanto il bordo è più luminoso del centro; il Granchio è "pieno", le Vele e Cassiopea A sono gusci)
+    granchio: {r: 5.5, assi: [1, 0.66, 0.66], col: [[1, 0.35, 0.22], [1, 0.68, 0.35]], dentro: [0.55, 0.68, 1], kDentro: 0.9, limbo: 0.4, forza: 0.8, freq: 3.2, vista: 600},   // filamenti rossi, dentro la luce azzurra della pulsar
+    vele: {r: 55, assi: [1, 0.92, 0.95], col: [[1, 0.4, 0.55], [0.4, 0.85, 0.9]], dentro: null, limbo: 0.9, forza: 0.35, freq: 4.5, vista: 600},
+    cassiopea: {r: 5, assi: [1, 0.95, 0.9], col: [[0.45, 1, 0.6], [1, 0.45, 0.35]], dentro: [0.5, 0.55, 1], kDentro: 0.35, limbo: 0.85, forza: 0.9, freq: 5, vista: 400}
+  };
+  const nebulose = {};
+  function nebulosaDi(nome){
+    if (!nebulose[nome]){
+      const f = FORME[nome], h = hashStr('nebulosa ' + nome) % 97;
+      const n = {f, fuori: guscio(f.col[0], f.col[1], h, f.freq, false, f.limbo), dentro: f.dentro ? guscio(f.dentro, f.dentro, h + 50, 2.5, true) : null,
+                 q: new THREE.Quaternion().setFromEuler(new THREE.Euler(h * 0.01, h * 0.023, h * 0.037))};
+      nebulose[nome] = n;
+    }
+    return nebulose[nome];
+  }
+  function mettiGuscio(m, centro, raggio, assi, q){
+    mettiLontano(m, centro, raggio);
+    if (assi) m.scale.set(m.scale.x * assi[0], m.scale.x * assi[1], m.scale.x * assi[2]);
+    if (q) m.quaternion.copy(q);
+  }
+  function pulsar(dt, luceCielo){
+    const ora = performance.now() / 1000, cam = camera.position;
+    gDaMondo(cam, _gA);
+    let vicina = null, dVicina = Infinity;
+    for (const s of PULSAR){
+      const p = s.pulsar, dLY = distG(_gA, s.G);
+      p.dTe = dLY;
+      // nebulosa del resto di supernova
+      if (p.nebulosa){
+        const f = FORME[p.nebulosa], vis = dLY < f.vista;
+        const n = vis ? nebulosaDi(p.nebulosa) : nebulose[p.nebulosa];
+        if (n){
+          n.fuori.visible = vis; if (n.dentro) n.dentro.visible = vis;
+          if (vis){
+            mondoDaG(s.G, _a);
+            const k = f.forza * luceCielo * (1 - sstep(dLY, f.vista * 0.5, f.vista));
+            mettiGuscio(n.fuori, _a, f.r * LY, f.assi, n.q); n.fuori.material.uniforms.forza.value = k;
+            if (n.dentro){ mettiGuscio(n.dentro, _a, f.r * LY * 0.8, f.assi, n.q); n.dentro.material.uniforms.forza.value = k * f.kDentro; }
+          }
+        }
+      }
+      if (dLY < dVicina){ dVicina = dLY; vicina = s; }
+      // lampo visto da te
+      _vG.set(_gA[0] - s.G[0], _gA[1] - s.G[1], _gA[2] - s.G[2]);
+      if (_vG.lengthSq() < 1e-30) _vG.set(0, 1, 0);
+      _vG.normalize();
+      const l = lampoDa(p, _vG, ora, dt);
+      p.lampo = Math.max(l, p.lampo * Math.exp(-dt / 0.06));
+      const spr = p.spr, lontana = dLY > 0.02;
+      spr.visible = lontana && p.P > 0 && p.lampo > 0.02 && dLY < 30000;
+      if (spr.visible){
+        mondoDaG(s.G, _a).sub(cam).normalize();
+        const amp = Math.max(0.1, Math.min(1, 60 / dLY));   // da lontano un lampo debole (dalla Terra, nella realtà, a occhio nudo non si vedono)
+        nelCielo(spr, _a, (0.004 + 0.03 * p.lampo) * (0.5 + 0.5 * amp));
+        spr.material.opacity = Math.min(1, p.lampo * amp * luceCielo * 1.5);
+      }
+    }
+    // la pulsar vicina: fasci e lampo
+    const p = vicina && vicina.pulsar, dM = p ? dVicina * LY : Infinity;
+    const vicinoAbbastanza = p && p.P > 0 && dVicina <= 0.02;   // (più lontano c'è la stellina che lampeggia nel cielo)
+    fasci[0].visible = fasci[1].visible = false; lampoVicino.visible = false;
+    if (ventagli) ventagli[0].visible = ventagli[1].visible = false;
+    if (!vicinoAbbastanza) return;
+    const st = vicina; mondoDaG(st.G, _wO);
+    const dCam = cam.distanceTo(_wO), L = Math.max(5e6, Math.min(1e11, dCam * 3)), forza = 0.35 * (1 - sstep(dCam, 2e10, 8e10));
+    const veloce = p.P < 0.15, conFasci = forza > 0.002;
+    if (veloce && conFasci){
+      if (ventagliDi !== st){
+        if (ventagli) for (const m of ventagli){ scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
+        const g = geoCono(p.alfa); ventagli = [meshCono(g, 0xa9c4ff), meshCono(g, 0xa9c4ff)]; ventagliDi = st;
+      }
+      dirMondo(st.G, p.asse, _wF);
+      qTmp2.setFromUnitVectors(_Y, _wF);
+      ventagli.forEach((m, i) => {
+        m.visible = true; m.position.copy(_wO); m.quaternion.copy(qTmp2); m.scale.set(L, i ? -L : L, L);
+        m.material.uniforms.forza.value = forza * 0.22;
+      });
+    }
+    // i due fasci che girano (solo per le pulsar più lente: le veloci girano più dei fotogrammi e si vede il ventaglio)
+    const fase = p.fase0 + 2 * Math.PI * ora / p.P;
+    fascioG(p, fase, _mG);
+    dirMondo(st.G, _mG, _wF);
+    fasci.forEach((m, i) => {
+      m.visible = !veloce && conFasci;
+      m.position.copy(_wO); m.quaternion.setFromUnitVectors(_Y, i ? _wF.clone().negate() : _wF); m.scale.setScalar(L);
+      m.material.uniforms.forza.value = forza;
+    });
+    // lampo sulla stella quando il fascio ti passa sopra
+    lampoVicino.visible = true;
+    _a.subVectors(_wO, cam); const dl = _a.length(); _a.divideScalar(dl || 1);
+    nelCielo(lampoVicino, _a, Math.min(2, 0.012 + 0.5 * p.lampo + 40 * st.raggio / Math.max(dl, 1)));
+    lampoVicino.material.opacity = 0.35 + 0.65 * p.lampo;
+    // e la luce che arriva fino a te
+    if (sistema === st){ sole.intensity = 0.12 + 1.3 * p.lampo; sole.color.setRGB(0.8, 0.88, 1); }
+  }
+  function vaiPulsar(s){
+    tempoNormale();
+    obiettivo = destinazioneSistema(s, s);
+    teletrasporto.vai();
+    aggiornaSistema();
+    const p = s.pulsar; mondoDaG(s.G, _wO);
+    // ti metto sulla strada dei fasci: ogni giro ti passano sopra (il lampo)
+    fascioG(p, p.fase0 + 1.3, _mG);
+    dirMondo(s.G, _mG, _a);
+    pos.copy(_wO).addScaledVector(_a, p.nebulosa === 'granchio' ? 6e7 : 3e7);
+    guardaVerso(_wO, -4 * GRADI, 22 * GRADI);
+    obiettivo = null;   // (il puntino azzurro coprirebbe la pulsar e il suo lampo)
+    dopoSalto();
+    dopo(`${s.nome}: ${p.P ? 'gira ' + (p.P < 1 ? numIt(1 / p.P, 0) + ' volte al secondo' : 'una volta ogni ' + numIt(p.P, 2) + ' secondi') + ', a ogni giro il fascio ti passa sopra: il lampo' : 'stella di neutroni senza lampi'} · ${numIt(Math.round(p.dLY), 0)} anni luce dal Sole`, 8000);
+  }
+
+  // =================== 5. SUPERNOVE ===================
+  const SN_INIZIO = 9480, SN_OGNI = 45;   // giorni dal 2000: dal 2026 una ogni 45 giorni circa (nel tempo del gioco)
+  let candidateSN = null;
+  function stelleSN(){
+    if (!candidateSN){
+      candidateSN = stelleAttorno(SOLE_G, 7000, [2]).filter(s => !s.famosa && distG(s.G, SOLE_G) > 300 && (s.massa || 0) >= 8);
+      candidateSN.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      if (!candidateSN.length) candidateSN = FAMOSE.filter(s => s.tipo === 'SR' || s.tipo === 'SB' || s.tipo === 'O');
+    }
+    return candidateSN;
+  }
+  const snCache = new Map();
+  function supernova(k){
+    if (snCache.has(k)) return snCache.get(k);
+    const rnd = generatore(hashStr('supernova ' + k) + 7); rnd(); rnd();
+    const t0 = SN_INIZIO + k * SN_OGNI + rnd() * 30, lista = stelleSN(), st = lista[Math.floor(rnd() * lista.length) % lista.length];
+    const sn = {k, t0, st, dLY: distG(st.G, SOLE_G), tipo: st.tipo === 'SR' ? 'II' : 'Ib', guscio: null};
+    snCache.set(k, sn);
+    return sn;
+  }
+  // luminosità vera (magnitudine assoluta) td giorni dopo l'esplosione: lampo, salita per ~18 giorni, poi si spegne.
+  // Nel gioco le supernove sono molto più frequenti che nella realtà, quindi si spengono anche più in fretta (in 4-6
+  // mesi invece che in 2 anni): così nel cielo ce ne sono 3 o 4 alla volta e una sola è fortissima.
+  function magAss(td){
+    if (td < 0) return null;
+    if (td < 0.03) return -19.5;
+    if (td < 18) return -18.3 + 3.2 * Math.pow(1 - td / 18, 2);
+    return -18.3 + 0.07 * (td - 18);
+  }
+  const SN_DURA = 260;   // giorni in cui si vede ancora nel cielo
+  function snAttive(){   // quelle esplose da poco (si vedono ancora) o che stanno per esplodere
+    const out = [], k1 = Math.floor((tempoGiorni - SN_INIZIO) / SN_OGNI) + 1;
+    for (let k = Math.max(0, k1 - 8); k <= k1 + 1; k++){ const sn = supernova(k); if (tempoGiorni - sn.t0 < SN_DURA && tempoGiorni > sn.t0 - 1) out.push(sn); }
+    return out;
+  }
+  // la stella del sistema in cui sei è già esplosa (anche anni fa)? Resta la sua nube, per sempre
+  const esplose = new Map(); let esploseFino = -1;
+  function esplosaIn(id){
+    const k1 = Math.floor((tempoGiorni - SN_INIZIO) / SN_OGNI) + 1;
+    for (let n = 0; esploseFino < k1 && n < 400; n++){ const sn = supernova(++esploseFino); if (!esplose.has(sn.st.id)) esplose.set(sn.st.id, sn); }
+    const sn = esplose.get(id);
+    return sn && sn.t0 <= tempoGiorni ? sn : null;
+  }
+  const k1SN = () => Math.floor((tempoGiorni - SN_INIZIO) / SN_OGNI) + 1;
+  const nelCieloSN = [];
+  function prossimeSN(n){
+    const out = [], k1 = Math.max(0, Math.floor((tempoGiorni - SN_INIZIO) / SN_OGNI) - 1);
+    for (let k = k1; out.length < n && k < k1 + n + 3; k++){ const sn = supernova(k); if (sn.t0 > tempoGiorni) out.push(sn); }
+    return out;
+  }
+  const TEX_SN = (function(){
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+    const x = cv.getContext('2d'), gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.07, 'rgba(255,255,250,.95)'); gr.addColorStop(0.25, 'rgba(255,240,220,.25)'); gr.addColorStop(1, 'rgba(255,220,200,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+    x.globalCompositeOperation = 'lighter';
+    for (const a of [0, Math.PI / 2, Math.PI / 4, -Math.PI / 4]){   // 4 raggi lunghi (come nelle foto delle stelle forti)
+      x.save(); x.translate(64, 64); x.rotate(a);
+      const g2 = x.createLinearGradient(-64, 0, 64, 0); g2.addColorStop(0, 'rgba(255,255,255,0)'); g2.addColorStop(0.5, a % (Math.PI / 2) ? 'rgba(255,255,255,.25)' : 'rgba(255,255,255,.6)'); g2.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = g2; x.fillRect(-64, -1, 128, 2); x.restore();
+    }
+    return new THREE.CanvasTexture(cv);
+  })();
+  const sprSN = [0, 1, 2, 3].map(() => { const s = sprite(TEX_SN); s.renderOrder = -1; return s; });
+  const lampoSN = sprite(TEX_SN); lampoSN.renderOrder = 5;
+  const annunciateSN = new Set();
+  function supernove(dt, luceCielo){
+    const cam = camera.position; gDaMondo(cam, _gA);
+    const lista = snAttive();
+    const vecchia = sistema && k1SN() >= 0 ? esplosaIn(sistema.id) : null;
+    if (vecchia && !lista.includes(vecchia)) lista.push(vecchia);
+    sprSN.forEach(s => s.visible = false); lampoSN.visible = false;
+    for (const sn of snCache.values()) if (sn.guscio) sn.guscio.visible = sn.dentro.visible = false;
+    nelCieloSN.length = 0;
+    for (const sn of lista){
+      const td = tempoGiorni - sn.t0, st = sn.st, dLY = distG(_gA, st.G), M = magAss(td);
+      const qui = sistema && sistema.id === st.id;
+      if (qui && td < 0 && !window.durataEvento){   // (ci sei arrivato da solo; con "Vai a vederla" lo dice già lui)
+        const min = DURATE_GIORNO[imp.giorno], sec = -td * min * 60;
+        avvisaUnaVolta('prima' + sn.k, `Questa stella (${st.nome}) sta per esplodere: supernova fra ${fraTesto(-td)}` + (!min ? ' (ma il tempo è fermo: vedi le impostazioni)' : sec < 100 ? ` (${Math.max(1, Math.round(sec))} secondi per te)` : sec < 5400 ? ` (${Math.round(sec / 60)} minuti per te)` : ''), 7000, 300000);
+      }
+      if (M === null) continue;
+      if (qui){   // la stella non c'è più: solo il lampo e la nube che si allarga
+        const c0 = corpiSistema[0]; if (c0 && c0.mesh) c0.mesh.visible = false;
+        bagliore.visible = false;
+        if (td > 30) avvisaUnaVolta('qui' + sn.k, `Qui c'era ${st.nome}: è esplosa ${fraTesto(td)} fa. Resta la nube della supernova, che si allarga ancora`, 8000, 1e9);
+        else if (td > 0.0) avvisaUnaVolta('qui' + sn.k, `Supernova! ${st.nome} è esplosa: la nube corre via a 10.000 km al secondo`, 8000, 1e9, true);
+      }
+      mondoDaG(st.G, _wO);
+      const dM = cam.distanceTo(_wO);
+      // la nube (vicino): guscio di gas a filamenti che si allarga a 10.000 km al secondo; caldissimo e azzurro all'inizio,
+      // poi rosso e arancione
+      const rG = st.raggio + 1e7 * td * 86400;
+      if (dM < rG * 40 + 2e13){
+        if (!sn.guscio){ sn.guscio = guscio([0.85, 0.92, 1], [1, 0.95, 0.8], sn.k * 7.3 % 100, 4, false); sn.dentro = guscio([1, 0.9, 0.75], [1, 0.9, 0.75], sn.k * 3.1 % 100, 2, true); }
+        const cal = Math.exp(-td / 40);
+        sn.guscio.material.uniforms.col1.value.setRGB(1 - 0.15 * cal, 0.38 + 0.54 * cal, 0.3 + 0.7 * cal);
+        sn.guscio.material.uniforms.col2.value.setRGB(1, 0.7 + 0.25 * cal, 0.45 + 0.35 * cal);
+        const k = Math.max(0.14, Math.exp(-td / 300)) * (0.45 + 0.55 * luceCielo) * Math.min(1, 4 * td + 0.1);   // (dopo anni resta una nube debole)
+        sn.guscio.visible = sn.dentro.visible = true;
+        mettiGuscio(sn.guscio, _wO, rG); sn.guscio.material.uniforms.forza.value = 1.1 * k;
+        mettiGuscio(sn.dentro, _wO, rG * 0.85); sn.dentro.material.uniforms.forza.value = 0.5 * k * Math.exp(-td / 20);
+      }
+      // la luce: vicino un lampo enorme, da lontano una stella nuova nel cielo
+      const dPc = Math.max(dLY, 1e-9) / 3.2616, m = M + 5 * Math.log10(Math.max(dPc, 1e-6)) - 5;
+      _a.subVectors(_wO, cam).normalize();
+      if (dLY < 0.05){
+        lampoSN.visible = true;
+        const k = Math.exp(-td / 25) * (td < 0.03 ? 3 : 1);
+        nelCielo(lampoSN, _a, Math.min(3, 0.04 + 0.6 * k + 3 * rG / Math.max(dM, 1) * Math.exp(-td / 12)));   // (dopo qualche mese resta un puntino: la stella di neutroni)
+        lampoSN.material.opacity = Math.min(1, 0.2 + k);
+        lampoSN.material.color.setRGB(1, 0.85 + 0.15 * Math.exp(-td / 30), 0.7 + 0.3 * Math.exp(-td / 15));
+        if (qui){ sole.intensity = Math.min(3, 1.05 * (0.4 + 2.5 * k)); sole.color.setRGB(1, 0.92, 0.85); }
+      } else if (m < 5){
+        nelCieloSN.push({sn, m, td, dir: _a.clone()});
+        if (m < 1.5 && td < 2 && tempoFotoPrec < sn.t0 && !saltoTempo && !annunciateSN.has(sn.k) && inPartita){   // è scoppiata adesso, mentre giochi
+          annunciateSN.add(sn.k);
+          avviso(`Supernova! È esplosa ${st.nome} (${st.descr}) a ${numIt(Math.round(dLY), 0)} anni luce: nel cielo c'è una stella nuova fortissima (tasto Z)`, 8000);
+        }
+      }
+    }
+    // le stelle nuove nel cielo: le più luminose (al massimo 4)
+    nelCieloSN.sort((a, b) => a.m - b.m);
+    for (let i = 0; i < nelCieloSN.length && i < sprSN.length; i++){
+      const {m, td, dir} = nelCieloSN[i], s = sprSN[i], b = Math.pow(10, -0.4 * (m - 1));
+      const giorno = m < -4 ? 1 : luceCielo;   // le più forti si vedono anche di giorno
+      s.visible = true;
+      nelCielo(s, dir, Math.min(0.08, 0.003 + 0.004 * Math.log10(1 + b) * 3));
+      s.material.opacity = Math.min(1, (0.25 + 0.3 * Math.log10(1 + b)) * giorno);
+      s.material.color.setRGB(1, 0.92 + 0.08 * Math.exp(-td / 40), 0.8 + 0.2 * Math.exp(-td / 20));
+    }
+  }
+  function vaiSupernova(sn){
+    tempoNormale();
+    const adesso = tempoGiorni > sn.t0 && tempoGiorni < sn.t0 + 200;   // esplosa da poco: ci vai adesso, a guardare la nube da fuori
+    if (!adesso) tempoGiorni = sn.t0 - 0.4;
+    aggiornaSistema();
+    obiettivo = destinazioneSistema(sn.st, sn.st);
+    teletrasporto.vai();
+    aggiornaSistema();
+    mondoDaG(sn.st.G, _wO);
+    _a.subVectors(pos, _wO).normalize();
+    const td = tempoGiorni - sn.t0, rG = sn.st.raggio + 1e7 * Math.max(0, td) * 86400;
+    // prima dello scoppio: a 20 UA (o 6 raggi dalle stelle più grandi), la nube ti raggiunge in 3-4 giorni
+    pos.copy(_wO).addScaledVector(_a, adesso ? Math.max(40 * UA, 2.5 * rG) : Math.max(6 * sn.st.raggio, 20 * UA) + nave());
+    guardaVerso(_wO, -4 * GRADI, 22 * GRADI);
+    dopoSalto();
+    obiettivo = null;   // (il puntino azzurro coprirebbe la stella)
+    if (!adesso) tempoEvento(0.5, sn.t0 + 6, 'Tempo accelerato per la supernova (1 giorno = 30 secondi)');
+    dopo(adesso ? `${sn.st.nome}: esplosa ${fraTesto(td)} fa. Quella è la nube che si allarga` : `${sn.st.nome} (${sn.st.descr}) sta per esplodere: guardala, mancano pochi secondi!`, 8000);
+  }
+
+  // =================== 6. PANNELLO (tasto Z; X è dei portali) ===================
+  const st = document.createElement('style');
+  st.textContent = `
+    #eventi{position:fixed;inset:0;background:rgba(0,0,0,.8);display:none;align-items:center;justify-content:center;z-index:9;color:#fff}
+    #eventi .scatola{width:min(880px,94vw);max-height:92vh;overflow:auto;background:rgba(8,12,24,.92);border:1px solid rgba(140,180,255,.3);border-radius:14px;padding:18px 22px}
+    #eventi h2{margin:0 0 4px;font-size:24px} #eventi h3{margin:16px 0 6px;font-size:18px;color:#bcd6ff}
+    #eventi .nota{font-size:13px;opacity:.75;margin:0 0 6px}
+    #eventi .ev{display:flex;gap:12px;align-items:center;background:rgba(255,255,255,.06);border-radius:8px;padding:7px 10px;margin:5px 0;font-size:14px;line-height:1.35}
+    #eventi .ev .t{flex:1} #eventi .ev b{color:#ffe2a8} #eventi .ev .adesso{color:#7dffb0;font-weight:bold}
+    #eventi .ev button{width:auto;margin:0;padding:6px 12px;font-size:14px;white-space:nowrap}
+    #eventi .alto{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+    #eventi .alto button{width:auto;margin:0;padding:8px 16px;font-size:15px;white-space:nowrap}
+    #eventi .schede{display:flex;gap:6px;margin:10px 0 2px;flex-wrap:wrap}
+    #eventi .schede button{width:auto;margin:0;padding:6px 14px;font-size:15px}
+    #eventi .schede button.su{background:rgba(90,160,255,.45);border-color:#8cc0ff}`;
+  document.head.appendChild(st);
+  const el = document.createElement('div');
+  el.id = 'eventi';
+  el.innerHTML = `<div class="scatola"><div class="alto"><div><h2>Eventi nel cielo</h2>
+    <p class="nota">Date calcolate dal moto vero di Sole, Luna e comete. "Vai a vederla": il tempo salta a quel momento e ti porta nel posto giusto.<br><span id="evData"></span></p></div>
+    <div style="white-space:nowrap"><button id="evOggi" class="secondario" style="display:none">Torna a oggi</button> <button id="evNormale" class="secondario" style="display:none">Tempo normale</button> <button id="evChiudi">Chiudi (Z)</button></div></div>
+    <div class="schede"><button data-s="eclissi" class="su">Eclissi</button><button data-s="comete">Comete</button><button data-s="supernove">Supernove</button><button data-s="pulsar">Pulsar</button></div>
+    <div id="evLista"></div></div>`;
+  document.body.appendChild(el);
+  const lista = el.querySelector('#evLista');
+  let scheda = 'eclissi', aperto = false, azioni = [];
+  const riga = (testo, bottoni) => {
+    const i = azioni.length;
+    bottoni.forEach(b => azioni.push(b[1]));
+    return `<div class="ev"><div class="t">${testo}</div>${bottoni.map((b, k) => `<button data-a="${i + k}">${b[0]}</button>`).join('')}</div>`;
+  };
+  function riempi(){
+    azioni = [];
+    let h = '';
+    if (scheda === 'eclissi'){
+      h += '<p class="nota">Le eclissi dei prossimi anni, calcolate dal gioco (posto e ora come nella realtà). Altre eclissi le vedi da solo: Phobos davanti al Sole su Marte, le ombre delle lune su Giove...</p>';
+      for (const e of prossimeEclissi().slice(0, 12)){
+        const fra = e.t - tempoGiorni;
+        h += riga(`<b>${e.nome}</b> · ${dataTesto(e.t)}, ore ${oraTesto(e.t)} (ora italiana)` + (Math.abs(fra) < 0.15 ? ' · <span class="adesso">adesso</span>' : ' · fra ' + fraTesto(fra)) +
+          `<br>${e.tipo === 'sole' ? 'Si vede meglio da' : 'La Luna è alta su'}: ${e.dove} (${latLonTesto(e.lat, e.lon)}) · ${e.nota}`, [['Vai a vederla', () => vaiEclissi(e)]]);
+      }
+    } else if (scheda === 'comete'){
+      h += '<p class="nota">Comete vere del Sistema solare. Sotto le 5 UA dal Sole si accendono: chioma, coda azzurra del gas e coda bianca della polvere. "Vai al passaggio": il tempo salta a 20 giorni prima del perielio.</p>';
+      const righe = COMETE.map(c => { const [r, f] = attivita(c); return {c, p: prossimoPerielio(c), r, accesa: c.attivita * f > 0.04}; }).sort((a, b) => a.p.fra - b.p.fra);
+      for (const {c, p, r, accesa} of righe){
+        const salto = p.fra < 200 * 365.25 && !accesa;
+        const b = [['Vai lì adesso', () => vaiCometa(c)]];
+        if (salto) b.unshift(['Vai al passaggio', () => vaiCometa(c, tempoGiorni + p.fra - 20)]);
+        h += riga(`<b>${c.nome}</b> · ${c.descrCometa}<br>` + (accesa ? '<span class="adesso">accesa adesso</span> · ' : '') + `a ${numIt(r, r < 10 ? 2 : 0)} UA dal Sole · perielio ${p.fa < 60 ? 'passato ' + fraTesto(p.fa) + ' fa' : 'fra ' + fraTesto(p.fra) + ' (' + dataTesto(tempoGiorni + p.fra) + ')'}`, b);
+      }
+    } else if (scheda === 'supernove'){
+      h += '<p class="nota">Nella Via Lattea esplode una stella grande ogni 50 anni circa: nel gioco una ogni 45 giorni circa, scelte tra le supergiganti entro 7000 anni luce dal Sole. "Vai a vederla": arrivi pochi secondi prima dello scoppio e il tempo corre (1 giorno = 30 secondi) finché la nube ti ha superato.</p>';
+      const recenti = snAttive().filter(sn => tempoGiorni >= sn.t0 && tempoGiorni - sn.t0 < 150).sort((a, b) => b.t0 - a.t0).slice(0, 3);
+      for (const sn of recenti){
+        const td = tempoGiorni - sn.t0, m = magAss(td) + 5 * Math.log10(sn.dLY / 3.2616) - 5;
+        h += riga(`<span class="adesso">Esplosa ${fraTesto(td)} fa</span>: <b>${sn.st.nome}</b> (${sn.st.descr}) · ${numIt(Math.round(sn.dLY), 0)} anni luce dal Sole<br>dalla Terra ${m < -4 ? 'si vede anche di giorno' : m < 0 ? 'è più luminosa di tutte le stelle' : m < 5 ? 'si vede ancora, di notte' : 'non si vede più a occhio nudo'}`, [['Vai a vedere la nube', () => vaiSupernova(sn)]]);
+      }
+      for (const sn of prossimeSN(6)){
+        const fra = sn.t0 - tempoGiorni, M = -18.3, m = M + 5 * Math.log10(sn.dLY / 3.2616) - 5;
+        h += riga(`<b>${sn.st.nome}</b> (${sn.st.descr}) · ${dataTesto(sn.t0)} · fra ${fraTesto(fra)}<br>${numIt(Math.round(sn.dLY), 0)} anni luce dal Sole · dalla Terra ${m < -4 ? 'si vedrà anche di giorno' : m < 0 ? 'più luminosa di tutte le stelle' : 'una stella nuova'}`,
+          [['Vai a vederla', () => vaiSupernova(sn)]]);
+      }
+    } else {
+      h += '<p class="nota">Pulsar vere: stelle di neutroni larghe 24 km che girano su sé stesse. I due fasci girano davvero con il loro periodo: quando ti passano sopra vedi il lampo. Da lontano, di notte, sono stelline deboli che lampeggiano.</p>';
+      for (const s of PULSAR){
+        const p = s.pulsar, d = gDaMondo(camera.position, _gB), dT = distG(d, s.G);
+        const giri = p.P ? (p.P < 1 ? numIt(1 / p.P, 0) + ' giri al secondo' : '1 giro ogni ' + numIt(p.P, 2) + ' s') : 'nessun lampo';
+        h += riga(`<b>${s.nome}</b> · ${giri}${p.nebulosa ? ' · con la nebulosa' : ''}<br>${s.descr.replace(/^(pulsar|stella di neutroni) · /, '')} · ${numIt(Math.round(p.dLY), 0)} anni luce dal Sole, ${distanzaTesto(dT * LY)} da te`, [['Vai a vederla', () => vaiPulsar(s)]]);
+      }
+    }
+    lista.innerHTML = h;
+    el.querySelector('#evNormale').style.display = window.durataEvento ? 'inline-block' : 'none';
+    // dopo un salto nel tempo ("Vai a vederla") si può rimettere la data vera di oggi
+    const oggi = (Date.now() - J2000) / 86400000, lontano = Math.abs(tempoGiorni - oggi) > 2;
+    el.querySelector('#evOggi').style.display = lontano ? 'inline-block' : 'none';
+    el.querySelector('#evData').textContent = 'Data nel gioco: ' + dataTesto(tempoGiorni) + (lontano ? ' (oggi è il ' + dataTesto(oggi) + ')' : '');
+  }
+  lista.addEventListener('click', e => {
+    const b = e.target.closest('button[data-a]'); if (!b) return;
+    const f = azioni[+b.dataset.a];
+    chiudi();
+    try { f(); } catch (err){ console.warn('eventi', err); avviso('Non riesco ad andarci', 3000); }
+  });
+  el.querySelectorAll('.schede button').forEach(b => b.onclick = () => {
+    scheda = b.dataset.s; el.querySelectorAll('.schede button').forEach(x => x.classList.toggle('su', x === b)); riempi();
+  });
+  el.querySelector('#evChiudi').onclick = () => chiudi();
+  el.querySelector('#evNormale').onclick = () => { tempoNormale(); riempi(); };
+  el.querySelector('#evOggi').onclick = () => {
+    tempoNormale(); tempoGiorni = (Date.now() - J2000) / 86400000; aggiornaSistema(); aggiornaSistema(); riempi();
+    avviso('La data del gioco è tornata a oggi: ' + dataTesto(tempoGiorni), 5000);
+  };
+  function apri(){
+    aperto = true; inPausa = true;
+    if (document.pointerLockElement) document.exitPointerLock();
+    el.style.display = 'flex'; riempi();
+  }
+  function chiudi(){
+    if (!aperto) return;
+    aperto = false; el.style.display = 'none';
+    inPausa = false; for (const k in tasti) tasti[k] = false;
+    orologio.getDelta(); bloccaMouse();
+  }
+  addEventListener('keydown', e => {
+    if (aperto){
+      if (e.code === 'KeyZ' || e.code === 'Escape'){ e.stopImmediatePropagation(); e.preventDefault(); if (!e.repeat) chiudi(); }
+      else e.stopImmediatePropagation();
+      return;
+    }
+    if (e.code !== 'KeyZ' || e.repeat || !inPartita || inPausa || mappaAperta || mappaGalAperta) return;
+    const a = document.activeElement; if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return;
+    apri();
+  }, true);
+  { const i = document.getElementById('info');
+    const riga = 'Z: eventi nel cielo (eclissi, comete, supernove, pulsar)<br>';
+    if (i.innerHTML.includes('T: teletrasportati')) i.innerHTML = i.innerHTML.replace(/(T: teletrasportati[^<]*<br>)/, '$1' + riga);
+    else i.innerHTML = i.innerHTML.replace('H: nascondi', riga + 'H: nascondi'); }
+
+  // =================== ogni fotogramma (da renderizza, prima di disegnare) ===================
+  function prima(){
+    const ora = performance.now(), dt = Math.min(0.1, (ora - tempoPrec) / 1000); tempoPrec = ora;
+    if (window.durataEvento && (tempoGiorni > fineEvento || tempoGiorni < inizioEvento - 0.01 || idSistema() !== sistemaEvento)){ tempoNormale(); if (inPartita) avviso('Il tempo torna come prima', 3000); }   // (anche se te ne vai da lì)
+    saltoTempo = !(Math.abs(tempoGiorni - tempoFotoPrec) < 2);   // più di 2 giorni in un fotogramma: un salto (o il tempo velocissimo)
+    const luceCielo = 0.06 + 0.94 * forzaCieloVera();
+    try { ombre(); segnoLuna(); } catch (e){ U_ECLISSI.eclN.value = 0; console.warn('eclissi', e); }
+    try { comete(dt, luceCielo); } catch (e){ console.warn('comete', e); }
+    try { pulsar(dt, Math.max(luceCielo, buioCielo)); } catch (e){ console.warn('pulsar', e); }
+    try { supernove(dt, Math.max(luceCielo, buioCielo)); } catch (e){ console.warn('supernove', e); }
+    tempoFotoPrec = tempoGiorni;
+  }
+  return {prima, apri, chiudi, prossimeEclissi, prossimeSN, supernova, angoloVero, vaiEclissi, vaiCometa, vaiPulsar, vaiSupernova, stato: () => ({visQui, coperQui, chiCopre: chiCopre && chiCopre.nome, n: scelti.length, buioCielo, quota: fonte.quota, stella: fonte.nome})};
+})();
+window.eventiCielo = eventiCielo;
+// ==== EVENTI NEL CIELO FINE ====
 apriMenu();
 ciclo();
 </script>
