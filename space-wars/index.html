@@ -1703,6 +1703,285 @@ function hash3(a, b, c){
 }
 function hashStr(s){ let h = 2166136261; for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) % 2147483646 + 1; }
 
+// ==== FORME DELLE GALASSIE INIZIO ====
+// --- (25 dic) i 20 tipi nuovi di galassie (Riccardo: "metti altri tipi di galassie... anzi fai 20") ---
+// Le galassie inventate hanno una forma fatta di pezzi, ognuno con una parte delle stelle: disco con i bracci, bulbo, barra,
+// due anelli (anche "polari", di traverso), raggi, sferoide, alone, gusci, code di marea con la galassia compagna, tentacoli,
+// grumi. Ogni tipo mette i suoi pezzi. Le 28 galassie vere restano come prima (densLocale di prima).
+// densForma(g, u, v, w, giovani) = stelle per anno luce cubo (u, v nel piano del disco, w lungo l'asse), come densLocale;
+// dopo ogni chiamata FORMA_LUCE = [luce delle stelle del disco, delle giovani, delle vecchie del bulbo] (per i colori).
+const TIPI_GALASSIE = {   // i 5 tipi di prima + i 20 nuovi: come si chiamano nel gioco
+  spirale: 'galassia a spirale', irregolare: 'galassia irregolare', ellittica: 'galassia ellittica',
+  nana: 'galassia nana sferoidale', lenticolare: 'galassia lenticolare',
+  barrata: 'galassia a spirale barrata', 'grande disegno': 'galassia a spirale a grande disegno',
+  flocculenta: 'galassia a spirale flocculenta', 'molti bracci': 'galassia a spirale con molti bracci',
+  magellanica: 'galassia a spirale magellanica (un braccio solo)', 'ad anelli': 'galassia a spirale con anelli',
+  deformata: 'galassia a disco deformato (a S)', anello: 'galassia ad anello (come l\'oggetto di Hoag)',
+  ruota: 'galassia a ruota di carro', 'anello polare': 'galassia ad anello polare',
+  'lenticolare barrata': 'galassia lenticolare barrata', 'ellittica gigante': 'galassia ellittica gigante (cD)',
+  gusci: 'galassia ellittica a gusci', collisione: 'galassie in collisione', medusa: 'galassia medusa',
+  starburst: 'galassia starburst (stelle che nascono a ritmo esplosivo)', attiva: 'galassia attiva con un quasar',
+  'ultra-diffusa': 'galassia ultra-diffusa', 'bassa luminosità': 'galassia gigante a bassa luminosità', superpiatta: 'galassia superpiatta'
+};
+function liscioG(a, b, x){ const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+// i pezzi di ogni tipo (lunghezze in raggi della galassia; fD, fB, fBar, fR1... = parte delle stelle in quel pezzo)
+function pezziForma(tipo){
+  const s = {Rt: 1, Rd: 0.222, hz: 0.02, Rh: 0, giov: 1, bracci: 0, passo: 14, p: 3, aB: 0.5, R0: 0, fiocchi: false, storto: 0,
+    fD: 0, fB: 0, sig: 0.067, fBar: 0, Lb: 0.15, ub: 0, fR1: 0, Rr1: 0, Wr1: 0.05, fy1: 0, polare1: false, fR2: 0, Rr2: 0, Wr2: 0.03, fy2: 0,
+    fSp: 0, ns: 0, fE: 0, a: 0.25, q: 0.7, fH: 0, aH: 0.3, fSh: 0, ks: 1.45, aS: 0.4,
+    fT: 0, Rt0: 0.33, passoT: 33, LT: 0.35, fyT: 0.6, fC: 0, sigC: 0.08, uc: 0.38, vc: 0.15, fJ: 0, LJ: 0.5, spJ: 0.17, sigV: 0.24,
+    grumi: 0, grumiV: 0, grumiL: 0.06, grumiLV: 0.3, warp: 0, agn: 0, getti: 0, vento: 0, rb: 1.6, ingresso: 0.5, disco: true, vecchia: false};
+  const m = o => Object.assign(s, o);
+  switch (tipo){
+    case 'spirale': return m({fD: 0.85, fB: 0.15, bracci: 2});
+    case 'lenticolare': return m({hz: 0.027, fD: 0.6, fB: 0.4, sig: 0.11, giov: 0.15});
+    case 'ellittica': return m({disco: false, vecchia: true, fE: 1, ingresso: 0.25});
+    case 'irregolare': return m({Rd: 0.286, hz: 0.071, bracci: 1, passo: 35, giov: 2, fD: 1, storto: 0.45, grumi: 0.7, grumiV: 0.6, grumiL: 0.18, grumiLV: 0.5, ingresso: 0.4});
+    case 'barrata': return m({fD: 0.76, fB: 0.04, sig: 0.04, fBar: 0.2, Lb: 0.17, bracci: 2, R0: 0.32, passo: 13, aB: 0.55, giov: 1.5});
+    case 'grande disegno': return m({fD: 0.86, fB: 0.14, sig: 0.06, bracci: 2, passo: 16, p: 8, aB: 0.75, giov: 1.8});
+    case 'flocculenta': return m({fD: 0.92, fB: 0.08, sig: 0.05, bracci: 4, fiocchi: true, passo: 22, p: 2, aB: 0.45, giov: 1.6, grumi: 0.5, grumiV: 0.2, grumiL: 0.07, grumiLV: 0.2});
+    case 'molti bracci': return m({fD: 0.9, fB: 0.1, bracci: 6, passo: 20, p: 4, giov: 1.4});
+    case 'magellanica': return m({fD: 0.82, fBar: 0.18, Lb: 0.12, ub: 0.12, bracci: 1, R0: 0.25, passo: 26, p: 2, aB: 0.45, giov: 2.2, hz: 0.04,
+                                  storto: 0.2, grumi: 0.6, grumiV: 0.3, grumiL: 0.14, grumiLV: 0.35, ingresso: 0.45});
+    case 'ad anelli': return m({fD: 0.72, fB: 0.08, sig: 0.05, fBar: 0.06, Lb: 0.1, fR1: 0.08, Rr1: 0.85, Wr1: 0.045, fy1: 0.5,
+                                fR2: 0.06, Rr2: 0.22, Wr2: 0.025, fy2: 0.6, bracci: 2, R0: 0.24, passo: 18, giov: 1.2});
+    case 'deformata': return m({fD: 0.88, fB: 0.12, bracci: 2, warp: 0.22, giov: 1.2});
+    case 'anello': return m({fE: 0.5, a: 0.05, q: 0.95, fR1: 0.42, Rr1: 0.72, Wr1: 0.06, fy1: 0.85, fR2: 0.08, Rr2: 0.45, Wr2: 0.03, fy2: 0.3,
+                             giov: 0, ingresso: 0.72});
+    case 'ruota': return m({fD: 0.24, Rd: 0.35, Rh: 0.2, fB: 0.08, sig: 0.035, fR1: 0.4, Rr1: 0.86, Wr1: 0.05, fy1: 1, fR2: 0.14, Rr2: 0.2, Wr2: 0.03, fy2: 0.15,
+                            fSp: 0.14, ns: 14, giov: 0.6, ingresso: 0.86});
+    case 'anello polare': return m({Rt: 0.45, Rd: 0.1, hz: 0.012, fD: 0.4, giov: 0.15, fB: 0.3, sig: 0.05,
+                                    fR1: 0.3, Rr1: 0.75, Wr1: 0.1, fy1: 0.7, polare1: true, ingresso: 0.75});
+    case 'lenticolare barrata': return m({Rd: 0.25, hz: 0.03, fD: 0.48, giov: 0.15, fB: 0.28, sig: 0.09, fBar: 0.18, Lb: 0.15,
+                                          fR1: 0.06, Rr1: 0.32, Wr1: 0.03, fy1: 0.1, ingresso: 0.55});
+    case 'ellittica gigante': return m({disco: false, vecchia: true, fE: 0.45, a: 0.07, q: 0.78, fH: 0.55, aH: 0.28, rb: 1.5, ingresso: 0.07});
+    case 'gusci': return m({disco: false, vecchia: true, fE: 0.8, a: 0.12, q: 0.72, fSh: 0.2, ingresso: 0.12});
+    case 'collisione': return m({Rt: 0.45, Rd: 0.11, hz: 0.012, bracci: 2, passo: 22, giov: 2.5, grumi: 0.6, grumiL: 0.06, storto: 0.15,
+                                 fD: 0.47, fB: 0.08, sig: 0.025, fC: 0.25, fT: 0.2, rb: 1.7, ingresso: 0.25});
+    case 'medusa': return m({Rt: 0.5, Rd: 0.11, hz: 0.01, bracci: 2, passo: 16, giov: 2, fD: 0.75, fB: 0.1, sig: 0.03, fJ: 0.15, ingresso: 0.25});
+    case 'starburst': return m({Rd: 0.25, hz: 0.06, bracci: 2, passo: 30, p: 2, aB: 0.3, giov: 6, storto: 0.25, grumi: 0.8, grumiV: 0.35, grumiL: 0.12, grumiLV: 0.3,
+                                fD: 0.88, fB: 0.12, sig: 0.05, vento: 1, ingresso: 0.4});
+    case 'attiva': return m({bracci: 2, passo: 12, p: 4, aB: 0.55, giov: 1.2, fD: 0.75, fB: 0.25, sig: 0.06, agn: 1, getti: 0.9});
+    case 'ultra-diffusa': return m({disco: false, vecchia: true, fE: 1, a: 0.3, q: 0.85, ingresso: 0.3});
+    case 'bassa luminosità': return m({fB: 0.06, sig: 0.015, fR2: 0.1, Rr2: 0, Wr2: 0.04, fy2: 0.3, fD: 0.84, Rd: 0.3, hz: 0.004,
+                                       bracci: 2, passo: 18, giov: 0.6, ingresso: 0.3});
+    case 'superpiatta': return m({fD: 1, Rd: 0.25, hz: 0.0035, bracci: 2, aB: 0.3, giov: 1.5});
+  }
+  return m({fD: 0.85, fB: 0.15, bracci: 2});
+}
+function integraG(fn, a, b, n){ let s = 0; const h = (b - a) / n; for (let i = 0; i < n; i++) s += fn(a + (i + 0.5) * h); return s * h; }
+// il braccio a spirale in un punto (0 tra i bracci, 1 sopra); le flocculente hanno bracci corti, storti e spezzati
+function bracciDi(f, th, lr){
+  if (!f.fiocchi) return 0.5 + 0.5 * Math.cos(f.bracci * (th - lr / f.tanP) + f.fase);
+  const c = 0.5 + 0.5 * Math.cos(f.bracci * (th - lr / f.tanP) + f.fase + 1.8 * Math.sin(4.3 * lr + 2 * th + 0.7));
+  return c * (0.25 + 0.75 * (0.5 + 0.5 * Math.cos(7.5 * lr + 3 * th + 1.9)));
+}
+// prepara i numeri della forma di una galassia inventata (g ha già nome, tipo, R, N); x = i dati della lista
+function preparaForma(g, x){
+  const s = pezziForma(g.tipo), R = g.R, N = g.N;
+  if (x.bracci) s.bracci = x.bracci;
+  if (x.passo) s.passo = x.passo;
+  if (x.giov) s.giov = x.giov;
+  const rnd = generatore(hashStr(g.nome + '|forma')); rnd(); rnd();
+  const f = {Rt: s.Rt * R, Rd: s.Rd * R, hz: s.hz * R, Rh: s.Rh * R, giov: s.giov, bracci: s.bracci, tanP: Math.tan(s.passo * GRADI), p: s.p,
+    aB: s.aB, R0: s.R0 * R, fiocchi: s.fiocchi, storto: s.storto, fase: rnd() * 6.2832, warp: s.warp * R,
+    sig: s.sig * R, Lb: s.Lb * R, ub: s.ub * R, Rr1: s.Rr1 * R, Wr1: s.Wr1 * R, fy1: s.fy1, polare1: s.polare1, Rr2: s.Rr2 * R, Wr2: s.Wr2 * R, fy2: s.fy2,
+    ns: s.ns, a: s.a * R, q: s.q, aH: s.aH * R, ks: s.ks, aS: s.aS * R, Rt0: s.Rt0 * R, tanPT: Math.tan(s.passoT * GRADI), LT: s.LT * R, fyT: s.fyT,
+    sigC: s.sigC * R, uc: s.uc * R, vc: s.vc * R, LJ: s.LJ * R, spJ: s.spJ * R, sigV: s.sigV * R,
+    grumi: s.grumi, grumiV: s.grumiV, kG: 2 * Math.PI / (s.grumiL * R), kGV: 2 * Math.PI / (s.grumiLV * R), agn: s.agn, getti: s.getti * R, vento: s.vento, Rext: R};
+  f.hr1 = 0.3 * f.Wr1; f.hr2 = 0.3 * f.Wr2; f.hT = 0.1 * f.LT; f.hJ = 0.2 * f.spJ; f.Wb = 0.3 * f.Lb; f.Hb = 0.15 * f.Lb;
+  f.faseW = (f.fase * 1.37 + 1.1) % 6.2832; f.faseS = (f.fase * 2.11 + 2.3) % 6.2832;
+  f.fG = [0, 1, 2, 3, 4, 5].map(i => (f.fase * 1.618 * (i + 1) + i) % 6.2832);
+  // medie (per avere in tutto N stelle): bracci e grumi
+  f.Mp = 1; f.Mg = 1; f.MgV = 1;
+  if (f.bracci){
+    let sm = 0, n = 0;
+    for (let i = 0; i < 64; i++) for (let j = 0; j < 128; j++){
+      const RR = f.Rt * (i + 0.5) / 64, lr = f.R0 ? Math.log(Math.max(RR, f.R0) / f.R0) : Math.log((RR + 1) / f.Rd);
+      sm += Math.pow(bracciDi(f, j / 128 * 2 * Math.PI, lr), f.p); n++;
+    }
+    f.Mp = sm / n;
+  }
+  if (f.grumi || f.grumiV){
+    let sm = 0, sv = 0; const r2 = generatore(hashStr(g.nome + '|grumi')); r2();
+    for (let i = 0; i < 6000; i++){
+      const u = (r2() - 0.5) * 2 * R, v = (r2() - 0.5) * 2 * R, w = (r2() - 0.5) * 4 * f.hz;
+      sm += grumiDi(f, u, v, w, 0, 1); sv += grumiDi(f, u, v, w, 1, 1);
+    }
+    f.Mg = sm / 6000; f.MgV = sv / 6000;
+  }
+  // ogni pezzo: densità al centro = (parte delle stelle) × N / (volume "pieno" del pezzo)
+  const bordo = RR => RR > f.Rt ? Math.exp(-(RR - f.Rt) / (0.05 * f.Rt)) : 1;
+  const angoli = RR => {   // media sul giro della forma storta per i bracci (con un braccio solo le due cose si sommano)
+    if (!f.storto) return 1;
+    const lr = f.bracci ? (f.R0 ? Math.log(Math.max(RR, f.R0) / f.R0) : Math.log((RR + 1) / f.Rd)) : 0, fade = f.R0 ? liscioG(0.6 * f.R0, f.R0, RR) : 1;
+    let m = 0;
+    for (let j = 0; j < 64; j++){
+      const th = j / 64 * 2 * Math.PI, br = f.bracci ? 1 + f.aB * (Math.pow(Math.max(bracciDi(f, th, lr), 0), f.p) / f.Mp - 1) * fade : 1;
+      m += Math.exp(RR / f.Rd * f.storto * Math.cos(th - f.faseS)) * br;
+    }
+    return m / 64;
+  };
+  const vol = {
+    D: 2 * f.hz * integraG(RR => Math.exp(-RR / f.Rd) * angoli(RR) * bordo(RR) * (f.Rh ? 1 - Math.exp(-RR * RR / (f.Rh * f.Rh)) : 1) * 2 * Math.PI * RR, 0, 1.4 * f.Rt, 700),
+    B: Math.pow(2 * Math.PI, 1.5) * Math.pow(f.sig, 3) / 2,
+    Bar: Math.pow(2 * Math.PI, 1.5) * f.Lb * f.Wb * f.Hb,
+    R1: 2 * f.hr1 * integraG(r => Math.exp(-0.5 * Math.pow((r - f.Rr1) / f.Wr1, 2)) * 2 * Math.PI * r, 0, f.Rr1 + 6 * f.Wr1, 600),
+    R2: 2 * f.hr2 * integraG(r => Math.exp(-0.5 * Math.pow((r - f.Rr2) / f.Wr2, 2)) * 2 * Math.PI * r, 0, f.Rr2 + 6 * f.Wr2, 600),
+    Sp: 2 * f.hz * integraG(r => liscioG(f.Rr2, f.Rr2 + 0.08 * R, r) * (1 - liscioG(f.Rr1 - 0.1 * R, f.Rr1, r)) * 2 * Math.PI * r, 0, f.Rr1, 400),
+    E: 8 * Math.PI * Math.pow(f.a, 3) * f.q,
+    H: 8 * Math.PI * Math.pow(f.aH, 3) * f.q,
+    Sh: f.q * integraG(r => Math.exp(-r / f.aS) * liscioG(0.5 * f.a, f.a, r) * (1 - liscioG(1.3 * R, 1.55 * R, r)) * 4 * Math.PI * r * r, 0, 1.6 * R, 600),
+    T: 2 * f.hT * integraG(r => liscioG(0.75 * f.Rt0, f.Rt0, r) * Math.exp(-Math.max(0, r - f.Rt0) / f.LT) * (r > R ? Math.exp(-(r - R) / (0.05 * R)) : 1) * 2 * Math.PI * r, 0, 1.4 * R, 600),
+    C: Math.pow(2 * Math.PI, 1.5) * Math.pow(0.3 * f.sigC, 3) + 0.25 * 2 * Math.PI * f.sigC * f.sigC * 2 * 0.15 * f.sigC,
+    J: 2 * f.hJ * Math.sqrt(2 * Math.PI) * f.sigV * integraG(L => liscioG(0, 0.15 * R, L) * (1 - liscioG(1.1 * R, 1.4 * R, L)) * Math.exp(-L / f.LJ), 0, 1.5 * R, 300)
+  };
+  const parti = {D: s.fD, B: s.fB, Bar: s.fBar, R1: s.fR1, R2: s.fR2, Sp: s.fSp, E: s.fE, H: s.fH, Sh: s.fSh, T: s.fT, C: s.fC, J: s.fJ};
+  for (const k in parti) f['rho' + k] = parti[k] > 0 ? parti[k] * N / vol[k] : 0;
+  // luce che non è fatta di stelle: il quasar al centro e i suoi getti, il vento di gas rosso delle starburst
+  f.Lq = f.agn ? 0.6 * N : 0; f.sigQ = 0.004 * R;
+  f.Lj = f.getti ? 0.03 * N / (0.865 * f.getti) : 0; f.sigJ = 0.006 * R;
+  f.Lw = f.vento ? 0.05 * N / integraG(z => 2 * Math.PI * Math.pow(0.08 * R + 0.35 * z, 2) * Math.exp(-z / (0.5 * R)) * liscioG(0.02 * R, 0.08 * R, z) * 2, 0, 3 * R, 300) : 0;
+  g.f = f; g.forma = true;
+  g.disco = s.disco; g.vecchia = s.vecchia; g.conGiovani = !s.vecchia;
+  g.rb = s.rb * R; g.rb2 = g.rb * g.rb; g.kIngresso = s.ingresso * R;
+  if (!s.disco){ g.a = f.a; g.q = f.q; }   // per la mappa e la scheda: come le ellittiche
+  else { g.Rd = f.Rd; g.hz = f.hz; g.sig = f.sig; }
+}
+// grumi di stelle (starburst, irregolari, collisioni): tre onde storte con lunghezze diverse (sembrano nuvole a caso), da 0 a 1
+function grumiDi(f, u, v, w, vecchie, crudo){
+  const F = f.fG;
+  let n = 0;
+  for (let o = 0; o < 2; o++){   // due ottave: nuvole grandi e, dentro, più piccole
+    const k = (vecchie ? f.kGV : f.kG) * (o ? 2.6 : 1), q = o * 3;
+    const a = k * (0.94 * u + 0.34 * v), b = 1.31 * k * (-0.62 * u + 0.78 * v), c = 0.77 * k * (-0.28 * u - 0.96 * v) + 0.5 * k * w;
+    n += (o ? 0.35 : 0.65) * (Math.sin(a + 1.6 * Math.sin(0.43 * b + F[q])) + Math.sin(b + 1.4 * Math.sin(0.51 * c + F[q + 1])) + Math.sin(c + 1.5 * Math.sin(0.47 * a + F[q + 2]))) / 3;
+  }
+  const c4 = Math.pow(0.5 + 0.5 * n, 4);
+  if (crudo) return c4;
+  return vecchie ? 1 - f.grumiV + f.grumiV * c4 / f.MgV : 1 - f.grumi + f.grumi * c4 / f.Mg;
+}
+const FORMA_LUCE = [0, 0, 0];
+// per la galassia vista di faccia (mappa G, scheda 3D): la somma lungo l'asse di uno sferoide exp(-s/a) = 2 q a T(R/a)
+let _tabSfera = null;
+function colonnaSfera(x){   // T(x) = integrale da 0 a infinito di exp(-sqrt(x² + t²)) dt (tabella, x da 0 a 40)
+  if (!_tabSfera){
+    _tabSfera = new Float32Array(802);
+    for (let i = 0; i < 802; i++){ const xx = i * 0.05; _tabSfera[i] = integraG(t => Math.exp(-Math.sqrt(xx * xx + t * t * t * t)) * 2 * t, 0, Math.sqrt(xx + 30), 220); }
+  }
+  const fx = x * 20; if (fx >= 800) return 0;
+  const k = fx | 0, t = fx - k; return _tabSfera[k] * (1 - t) + _tabSfera[k + 1] * t;
+}
+function colonnaPolare(f, u){   // l'anello polare visto dall'alto: una striscia (somma lungo l'asse del disco)
+  if (!f.tabPolare){
+    f.tabPolare = new Float32Array(202); f.passoPolare = (f.Rr1 + 5 * f.Wr1) / 200;
+    for (let i = 0; i < 202; i++){
+      const uu = i * f.passoPolare;
+      f.tabPolare[i] = 2 * integraG(w => Math.exp(-0.5 * Math.pow((Math.sqrt(uu * uu + w * w) - f.Rr1) / f.Wr1, 2)), 0, f.Rr1 + 5 * f.Wr1, 300);
+    }
+  }
+  const fx = Math.abs(u) / f.passoPolare; if (fx >= 200) return 0;
+  const k = fx | 0, t = fx - k; return f.tabPolare[k] * (1 - t) + f.tabPolare[k + 1] * t;
+}
+// piatta = 1: senza le pieghe (disco deformato, code e tentacoli restano nel piano); piatta = 2: non le stelle in un punto ma la
+// "colonna", cioè tutte quelle sopra e sotto il punto (u, v) del disco, per anno luce quadrato (w non conta)
+function densForma(g, u, v, w, giovani, piatta){
+  const f = g.f, col = piatta === 2, R = Math.sqrt(u * u + v * v);
+  const th = Math.atan2(v, u + 1e-9);
+  let wp = w;
+  if (col) w = wp = 0;
+  else if (f.warp && !piatta){ const x = Math.max(0, R / f.Rt - 0.35) / 0.65; wp = w - f.warp * x * x * Math.sin(th - f.faseW); }
+  const aw = Math.abs(wp);
+  let S = 0, Lv = 0, Lg = 0, Lb = 0;   // tutte le stelle; luce del disco, delle giovani, del bulbo
+  if (f.rhoD){
+    let br = 1, gi = 1;
+    if (f.bracci){
+      const lr = f.R0 ? Math.log(Math.max(R, f.R0) / f.R0) : Math.log((R + 1) / f.Rd);
+      const cp = Math.pow(Math.max(bracciDi(f, th, lr), 0), f.p) / f.Mp, fade = f.R0 ? liscioG(0.6 * f.R0, f.R0, R) : 1;
+      br = 1 + f.aB * (cp - 1) * fade; gi = 0.3 + (cp - 0.3) * fade;
+    }
+    let e = f.rhoD * Math.exp(-R / f.Rd * (f.storto ? 1 - f.storto * Math.cos(th - f.faseS) : 1));
+    if (R > f.Rt) e *= Math.exp(-(R - f.Rt) / (0.05 * f.Rt));
+    if (f.Rh) e *= 1 - Math.exp(-R * R / (f.Rh * f.Rh));
+    let d = e * br * (col ? 2 * f.hz : Math.exp(-aw / f.hz));
+    if (f.grumiV) d *= grumiDi(f, u, v, w, 1);
+    S += d; Lv += d;
+    if (f.giov){ let y = e * f.giov * 0.47 * gi * (col ? 0.6 * f.hz : Math.exp(-aw / (0.3 * f.hz))); if (f.grumi) y *= grumiDi(f, u, v, w, 0); Lg += y; }
+  }
+  if (f.rhoB){ const d = f.rhoB * (col ? Math.exp(-R * R / (2 * f.sig * f.sig)) * f.sig * 1.2533 : Math.exp(-(R * R + 4 * w * w) / (2 * f.sig * f.sig))); S += d; Lb += d; }
+  if (f.rhoBar){
+    const du = u - f.ub, d = f.rhoBar * (col ? Math.exp(-0.5 * (du * du / (f.Lb * f.Lb) + v * v / (f.Wb * f.Wb))) * f.Hb * 2.5066
+                                              : Math.exp(-0.5 * (du * du / (f.Lb * f.Lb) + v * v / (f.Wb * f.Wb) + w * w / (f.Hb * f.Hb))));
+    S += d; Lv += d;
+  }
+  if (f.rhoR1){
+    let d;
+    if (f.polare1) d = col ? f.rhoR1 * colonnaPolare(f, u) * Math.exp(-Math.abs(v) / f.hr1)
+                           : f.rhoR1 * Math.exp(-0.5 * Math.pow((Math.sqrt(u * u + w * w) - f.Rr1) / f.Wr1, 2) - Math.abs(v) / f.hr1);
+    else { const x = (R - f.Rr1) / f.Wr1; d = f.rhoR1 * Math.exp(-0.5 * x * x) * (col ? 2 * f.hr1 : Math.exp(-aw / f.hr1)); }
+    S += d; Lv += d * (1 - f.fy1); Lg += d * f.fy1 * 1.5;
+  }
+  if (f.rhoR2){
+    const x = (R - f.Rr2) / f.Wr2, d = f.rhoR2 * Math.exp(-0.5 * x * x) * (col ? 2 * f.hr2 : Math.exp(-aw / f.hr2)); S += d; Lv += d * (1 - f.fy2); Lg += d * f.fy2 * 1.5;
+  }
+  if (f.rhoSp && R < f.Rr1){   // i raggi della ruota, un po' curvi, tra l'anello interno e quello esterno
+    const c = 0.5 + 0.5 * Math.cos(f.ns * (th - 0.25 * Math.log((R + 1) / f.Rr1)) + f.fase), c2 = c * c;
+    const d = f.rhoSp * c2 * c2 * c2 / 0.2256 * liscioG(f.Rr2, f.Rr2 + 0.08 * f.Rext, R) * (1 - liscioG(f.Rr1 - 0.1 * f.Rext, f.Rr1, R)) * (col ? 2 * f.hz : Math.exp(-aw / f.hz));
+    S += d; Lv += d * 0.6; Lg += d * 0.6;
+  }
+  if (f.rhoE || f.rhoH || f.rhoSh){
+    const s = Math.sqrt(u * u + v * v + w * w / (f.q * f.q));
+    if (f.rhoE){ const d = f.rhoE * (col ? 2 * f.q * f.a * colonnaSfera(R / f.a) : Math.exp(-s / f.a)); S += d; Lb += d; }
+    if (f.rhoH){ const d = f.rhoH * (col ? 2 * f.q * f.aH * colonnaSfera(R / f.aH) : Math.exp(-s / f.aH)); S += d; Lb += d; }
+    if (f.rhoSh){   // gusci: archi lungo l'asse lungo, alternati da una parte e dall'altra
+      const guscio = s => {
+        if (s <= 0.5 * f.a) return 0;
+        const c = 0.5 + 0.5 * Math.cos(2 * Math.PI * Math.log(s / f.a) / Math.log(f.ks) + (u < 0 ? Math.PI : 0));
+        const c2 = c * c, c4 = c2 * c2, c8 = c4 * c4, k2 = u * u / (s * s), k4 = k2 * k2;
+        return f.rhoSh * c8 * c8 / 0.13995 * Math.exp(-s / f.aS) * liscioG(0.5 * f.a, f.a, s) * (1 - liscioG(1.3 * f.Rext, 1.55 * f.Rext, s)) * 9 * k4 * k4;
+      };
+      let d = 0;
+      if (!col) d = guscio(s);
+      else if (R < 1.6 * f.Rext && Math.abs(u) > 0.3 * R){   // lungo l'asse: s da R in su a passi fitti (i gusci sono sottili)
+        const s0 = Math.max(R, 0.5 * f.a), k = 1.0125, R2 = R * R;
+        let sa = s0, ta = Math.sqrt(Math.max(0, sa * sa - R2));
+        for (let i = 0; i < 70; i++){
+          const sb = sa * k, tb = Math.sqrt(sb * sb - R2);
+          d += guscio(0.5 * (sa + sb)) * (tb - ta);
+          sa = sb; ta = tb;
+        }
+        d *= 2 * f.q;
+      }
+      S += d; Lb += d;
+    }
+  }
+  if (f.rhoT && R > 0.75 * f.Rt0){   // due code di marea che escono dal disco (una sale, una scende)
+    const ang = th - Math.log(Math.max(R, f.Rt0) / f.Rt0) / f.tanPT + 0.5 * f.fase;
+    const c = 0.5 + 0.5 * Math.cos(2 * ang), c2 = c * c, c6 = c2 * c2 * c2;
+    const wt = piatta ? w : w - 0.22 * Math.max(0, R - f.Rt0) * Math.cos(ang);
+    let d = f.rhoT * c6 / 0.2256 * liscioG(0.75 * f.Rt0, f.Rt0, R) * Math.exp(-Math.max(0, R - f.Rt0) / f.LT) * (col ? 2 * f.hT : Math.exp(-Math.abs(wt) / f.hT));
+    if (R > f.Rext) d *= Math.exp(-(R - f.Rext) / (0.05 * f.Rext));
+    S += d; Lv += d * (1 - f.fyT); Lg += d * f.fyT * 1.5;
+  }
+  if (f.rhoC){   // la galassia compagna: un nucleo e un piccolo disco
+    const du = u - f.uc, dv = v - f.vc, r2 = du * du + dv * dv, sc = 0.3 * f.sigC;
+    const nu = f.rhoC * (col ? Math.exp(-0.5 * r2 / (sc * sc)) * sc * 2.5066 : Math.exp(-0.5 * (r2 + w * w) / (sc * sc)));
+    const di = f.rhoC * 0.25 * Math.exp(-Math.sqrt(r2) / f.sigC) * (col ? 0.3 * f.sigC : Math.exp(-Math.abs(w) / (0.15 * f.sigC)));
+    S += nu + di; Lb += nu; Lv += di; Lg += di * 0.6;
+  }
+  if (f.rhoJ && u < -0.15 * f.Rt){   // tentacoli di stelle giovani strappate col gas (dietro la galassia, lungo -u), con dei nodi
+    const L = -u - 0.15 * f.Rt, ap = 1 + 0.8 * L / f.Rt, vv = v / ap;   // si allargano andando indietro
+    const c = 0.5 + 0.5 * Math.cos(2 * Math.PI * vv / f.spJ + 0.7 * Math.sin(L / (0.35 * f.Rt)) + f.fase), c2 = c * c;
+    const nodi = 0.5 + 0.5 * Math.cos(L / (0.09 * f.Rt) + 3 * Math.sin(2.4 * vv / f.spJ + f.fase) + 1.3 * Math.sin(L / (0.27 * f.Rt))), n3 = nodi * nodi * nodi;   // sfalsati da un filo all'altro
+    const wj = piatta ? w : w - 0.15 * L;
+    const d = f.rhoJ * c2 * c2 / 0.2734 * (0.6 + 1.28 * n3) / ap * liscioG(0, 0.15 * f.Rext, L) * (1 - liscioG(1.1 * f.Rext, 1.4 * f.Rext, L)) * Math.exp(-L / f.LJ - 0.5 * vv * vv / (f.sigV * f.sigV)) * (col ? 2 * f.hJ : Math.exp(-Math.abs(wj) / f.hJ));
+    S += d; Lv += d * 0.3; Lg += d * 1.2;
+  }
+  FORMA_LUCE[0] = Lv; FORMA_LUCE[1] = Lg; FORMA_LUCE[2] = Lb;
+  return giovani ? Lg : S;
+}
+// ==== FORME DELLE GALASSIE FINE ====
+
 // --- le altre galassie (24 dic): solo quelle vere e conosciute, con posizione, distanza, grandezza e forma vere ---
 // Ognuna ha le sue stelle generate (e quindi i suoi pianeti e lune, tutti diversi, su cui si atterra come nella Via Lattea):
 // la loro densità si somma a quella della Via Lattea in densita(), quindi celle, sistemi, sistemi visitati, mappa G
@@ -1745,37 +2024,124 @@ const GALASSIE = (function(){
     ['M87 (Virgo A)', 'M87', 12.5137, 12.391, 53500000, 'ellittica', 1e12, 66000, 20, 155,
       {descr: 'galassia ellittica gigante: al centro c\'è il primo buco nero fotografato', q: 0.85, buco: ['M87*', 6.5e9]}]
   ];
-  // --- 5 galassie nuove (24 dic, Riccardo: "galassie nuove con pianeti e stelle tutte loro, 4/5 per riempire lo spazio vuoto") ---
-  // Inventate, messe negli spazi vuoti del Gruppo Locale (tra la Via Lattea, Andromeda e il Triangolo). Ognuna ha un carattere
-  // suo (car): che stelle ci sono (stelle = probabilità cumulate per livello, come TIPI), quanto sono caldi i pianeti (caldo),
-  // quanti mari (oce, oceMin, oceMax), quanti giganti gassosi tra i pianeti freddi (gas), colori dei pianeti (tinta), anelli e le sillabe dei nomi delle sue stelle.
+  // --- galassie inventate (24 dic: 5 per riempire lo spazio vuoto; 25 dic: 22, tutte grandi come la Via Lattea o di più, e 20 tipi nuovi) ---
+  // Riccardo (25 dic): "le altre falle da quella grandezza o (più probabilmente) più grandi", "metti altri tipi di galassie... anzi fai 20".
+  // Inventate (nomi di gemme e pietre, non galassie vere), sparse tra 1,7 e 8 milioni di anni luce senza toccarsi tra loro né con le vere.
+  // Ognuna ha un carattere suo (car): che stelle ci sono (stelle = probabilità cumulate per livello, come TIPI), quanto sono caldi i pianeti (caldo),
+  // quanti mari (oce, oceMin, oceMax), quanti giganti gassosi tra i pianeti freddi (gas), colori dei pianeti (tinta), anelli e le sillabe dei nomi.
+  // Zaffiro (ora spirale barrata), Brace (ora ellittica gigante) e Cristallo (ora ad anello) hanno cambiato tipo; Smeraldo e Ametista no.
   //   nome, corto, posizione [x, y, z] (anni luce, come SOLE_G), asse del disco, tipo, stelle, raggio (al), altro
   const NUOVE = [
-    ['Galassia Zaffiro', 'Zaffiro', [-878000, 250000, 746000], [0.2, 1, 0.1], 'spirale', 6e10, 32000,
-      {descr: 'galassia a spirale con tre bracci, piena di giovani stelle azzurre', bulbo: 0.08, passo: 18, bracci: 3, giov: 3,
-       tinta: [0.72, 0.88, 1.3], buco: ['Zaffiro*', 3e7],
+    ['Galassia Zaffiro', 'Zaffiro', [-561000, 876000, -1297000], [0.2, 1, 0.1], 'barrata', 2e11, 60000,
+      {descr: 'galassia a spirale barrata come la Via Lattea, piena di giovani stelle azzurre', giov: 3,
+       tinta: [0.72, 0.88, 1.3], buco: ['Zaffiro*', 4e7],
        car: {stelle: [[0.5, 0.66, 0.8, 0.97, 1], [0.55, 0.65, 1], [0.55, 0.65, 1]], caldo: 1.15, tinta: 215, anelli: 0.5,
              sillabe: ['ae','zu','li','sel','ny','ara','vi','sa','el','ri','cyr','ua','io','len','me','thi','al','sy']}}],
-    ['Nube Smeraldo', 'Smeraldo', [-414000, -150000, -1380000], [0.5, 1, 0.3], 'irregolare', 8e9, 12000,
+    ['Nube Smeraldo', 'Smeraldo', [-1800000, -159000, 506000], [0.5, 1, 0.3], 'irregolare', 1.5e11, 55000,
       {descr: 'galassia irregolare piena di pianeti abitabili con oceani', giov: 2.5,
        tinta: [0.8, 1.25, 0.82],
        car: {stelle: [[0.4, 0.68, 0.93, 0.99, 1]], caldo: 1, oce: 0.97, oceMin: 175, oceMax: 400, tinta: 140,
              sillabe: ['ve','lin','ta','mo','ri','sel','an','du','fi','na','ol','em','ra','ui','ber','wen','lo','ea']}}],
-    ['Galassia Brace', 'Brace', [-1458000, -400000, 166000], [0.3, 1, 0.2], 'ellittica', 2e11, 40000,
-      {descr: 'galassia ellittica di vecchie stelle rosse, con pianeti roventi di lava e deserti', q: 0.75,
-       tinta: [1.3, 0.78, 0.55], buco: ['Brace*', 9e8],
+    ['Galassia Brace', 'Brace', [234000, -3398000, -5287000], [0.3, 1, 0.2], 'ellittica gigante', 4e12, 300000,
+      {descr: 'galassia ellittica gigante di vecchie stelle rosse, con pianeti roventi di lava e deserti',
+       tinta: [1.3, 0.78, 0.55], buco: ['Brace*', 2e10],
        car: {stelle: [[0.88, 0.97, 0.985, 0.99, 1]], caldo: 4, tinta: 15,
              sillabe: ['kor','gra','thul','dur','mak','rog','ash','zag','bra','kru','ok','gor','um','tar','vok','dra','ur','kag']}}],
-    ['Galassia Cristallo', 'Cristallo', [398000, 600000, -2153000], [1, 0.5, 0.2], 'lenticolare', 3e10, 22000,
-      {descr: 'galassia lenticolare gelida: quasi tutti i suoi pianeti sono di ghiaccio', bulbo: 0.45,
-       tinta: [0.85, 1.02, 1.25],
+    ['Galassia Cristallo', 'Cristallo', [725000, -795000, 1988000], [0.33, 1.2, 0.88], 'anello', 1.6e11, 65000,
+      {descr: 'galassia ad anello come l\'oggetto di Hoag: un nucleo di stelle vecchie e, staccato, un anello di stelle giovani; quasi tutti i pianeti sono di ghiaccio',
+       tinta: [0.85, 1.02, 1.25], buco: ['Cristallo*', 2e8],
        car: {stelle: [[0.6, 0.8, 0.9, 0.97, 1]], caldo: 0.45, gas: 0.12, tinta: 190, anelli: 0.6,
              sillabe: ['kri','sty','ix','fro','yl','ske','nev','is','al','vin','tre','glas','ea','sil','or','bri','ny','que']}}],
-    ['Galassia Ametista', 'Ametista', [-1613000, 300000, -646000], [-0.15, 1, 0.2], 'spirale', 1.2e11, 48000,
-      {descr: 'galassia a spirale con quattro bracci, piena di giganti viola con gli anelli', bulbo: 0.15, passo: 16, bracci: 4,
+    ['Galassia Ametista', 'Ametista', [721000, -604000, -1855000], [-0.15, 1, 0.2], 'spirale', 4e11, 80000,
+      {descr: 'galassia a spirale con quattro bracci, piena di giganti viola con gli anelli', passo: 16, bracci: 4,
        tinta: [1.12, 0.8, 1.3], buco: ['Ametista*', 1.2e8],
        car: {stelle: [[0.7, 0.84, 0.93, 0.99, 1]], caldo: 1, tinta: 285, anelli: 0.85,
-             sillabe: ['ama','thy','or','mel','is','vio','pha','ne','ru','sha','ka','li','em','dor','ys','lae','ri','on']}}]
+             sillabe: ['ama','thy','or','mel','is','vio','pha','ne','ru','sha','ka','li','em','dor','ys','lae','ri','on']}}],
+    ['Galassie Rubino', 'Rubino', [4033000, 2260000, -3460000], [0.35, 1, -0.25], 'collisione', 7e11, 160000,
+      {descr: 'due galassie che si scontrano: il disco grande, la compagna e due lunghe code di stelle strappate',
+       tinta: [1.3, 0.75, 0.85], buco: ['Rubino*', 2e8],
+       car: {stelle: [[0.7, 0.84, 0.94, 0.99, 1], [0.45, 0.7, 1], [0.45, 0.7, 1]], caldo: 1.3, tinta: 350, anelli: 0.3,
+             sillabe: ['ru','bi','ka','ren','dra','sha','ri','mor','va','zen','te','ul','ix','rha','no','bel','kai','sio']}}],
+    ['Galassia Topazio', 'Topazio', [134000, -1360000, -2356000], [-0.3, 1, 0.15], 'grande disegno', 3e11, 75000,
+      {descr: 'galassia a spirale a grande disegno: due bracci lunghi e nitidi, tante stelle come il Sole',
+       tinta: [1.25, 1.05, 0.7], buco: ['Topazio*', 8e7],
+       car: {stelle: [[0.6, 0.78, 0.95, 0.99, 1]], caldo: 1.05, oce: 0.8, tinta: 45,
+             sillabe: ['to','pa','zi','or','ella','dan','ser','mi','ra','gol','en','ta','lu','fa','vor','ia','sun','el']}}],
+    ['Galassia Opale', 'Opale', [1531000, -865000, -1269000], [0.1, 1, -0.4], 'flocculenta', 1.8e11, 62000,
+      {descr: 'galassia a spirale flocculenta: tanti pezzi di bracci corti e spezzati, pianeti di tutti i colori',
+       tinta: [1.05, 1, 1.15],
+       car: {stelle: [[0.74, 0.87, 0.95, 0.99, 1]], caldo: 1, anelli: 0.4,
+             sillabe: ['o','pal','ise','lu','mi','ne','ar','ie','va','ly','se','ri','on','ea','li','qua','ve','na']}}],
+    ['Galassia Giada', 'Giada', [2636000, -438000, 1255000], [0.25, 1, 0.3], 'molti bracci', 5e11, 90000,
+      {descr: 'galassia a spirale con sei bracci, piena di pianeti verdi e di oceani',
+       tinta: [0.8, 1.2, 0.85], buco: ['Giada*', 6e7],
+       car: {stelle: [[0.7, 0.85, 0.95, 0.99, 1]], caldo: 1, oce: 0.85, oceMin: 190, oceMax: 360, tinta: 120,
+             sillabe: ['ja','de','jin','lo','shu','an','mei','ta','qi','li','ho','ren','yu','fe','ka','ni','so','wa']}}],
+    ['Galassia Onice', 'Onice', [717000, 1486000, -4461000], [0.4, 1, 0.1], 'gusci', 1.5e12, 140000,
+      {descr: 'galassia ellittica a gusci: archi di stelle attorno al centro, quello che resta di una galassia mangiata',
+       tinta: [0.98, 0.92, 0.86], buco: ['Onice*', 3e9],
+       car: {stelle: [[0.85, 0.96, 0.985, 0.99, 1]], caldo: 0.7, gas: 0.7, tinta: 30,
+             sillabe: ['on','ix','gor','ne','thu','mor','ka','dun','os','ber','ghu','al','zek','um','tor','ra','vex','ol']}}],
+    ['Galassia Ambra', 'Ambra', [348000, 431000, 1633000], [-0.4, 1, -0.2], 'magellanica', 1e11, 55000,
+      {descr: 'galassia a spirale magellanica: una barra spostata e un braccio solo, come la Grande Nube ma molto più grande',
+       tinta: [1.3, 0.95, 0.6],
+       car: {stelle: [[0.72, 0.86, 0.95, 0.99, 1]], caldo: 1.2, tinta: 35,
+             sillabe: ['am','ber','ra','ko','li','an','tes','ur','ma','zi','eo','dal','vi','nu','sa','re','ol','ka']}}],
+    ['Galassia Perla', 'Perla', [1503000, 913000, -2762000], [0.6, 1, 0.3], 'anello polare', 2.2e11, 70000,
+      {descr: 'galassia ad anello polare: un disco con un grande anello di stelle che lo attraversa di traverso',
+       tinta: [1.1, 1.08, 1.12], buco: ['Perla*', 5e7],
+       car: {stelle: [[0.74, 0.87, 0.95, 0.99, 1]], caldo: 0.9, anelli: 0.75, tinta: 200,
+             sillabe: ['pe','ar','la','mi','nea','sel','iu','ro','va','ki','lae','sy','mo','ne','ri','al','ze','ou']}}],
+    ['Galassia Corallo', 'Corallo', [-2460000, -1821000, -2304000], [0.15, 1, -0.2], 'ruota', 1.8e11, 75000,
+      {descr: 'galassia a ruota di carro: un anello di stelle giovani, un nucleo e i raggi in mezzo, nata da uno scontro',
+       tinta: [1.3, 0.85, 0.85], buco: ['Corallo*', 3e7],
+       car: {stelle: [[0.6, 0.75, 0.88, 0.97, 1], [0.4, 0.55, 1], [0.5, 0.6, 1]], caldo: 1.1, oce: 0.9, tinta: 10,
+             sillabe: ['co','ra','li','ma','ru','ae','sa','mo','na','ri','lu','ca','ta','ve','pa','no','ei','ro']}}],
+    ['Galassia Granato', 'Granato', [-193000, -1002000, 2991000], [0.5, 1, -0.5], 'starburst', 2e11, 58000,
+      {descr: 'galassia starburst: nascono stelle a ritmo esplosivo e un vento di gas rosso esce dai poli',
+       tinta: [1.35, 0.8, 0.95], buco: ['Granato*', 1e8],
+       car: {stelle: [[0.55, 0.68, 0.8, 0.95, 1], [0.35, 0.5, 1], [0.6, 0.7, 1]], caldo: 1.6, tinta: 340,
+             sillabe: ['gra','na','tor','ex','vul','ka','zar','pyr','ig','no','ro','fla','tek','um','bra','is','sar','ke']}}],
+    ['Galassia Turchese', 'Turchese', [-539000, 1158000, -3010000], [-0.2, 1, 0.35], 'medusa', 2.5e11, 110000,
+      {descr: 'galassia medusa: correndo perde il suo gas e dietro le restano lunghi tentacoli di stelle giovani',
+       tinta: [0.75, 1.15, 1.2], buco: ['Turchese*', 9e7],
+       car: {stelle: [[0.6, 0.75, 0.9, 0.98, 1], [0.45, 0.6, 1]], caldo: 0.95, oce: 0.95, oceMin: 180, oceMax: 380, tinta: 175,
+             sillabe: ['tur','ke','se','me','du','sa','ae','qua','li','no','ri','ma','ue','ta','lo','phi','ne','ya']}}],
+    ['Galassia Lapislazzuli', 'Lapislazzuli', [-3736000, -1518000, 1431000], [0.2, 1, 0.6], 'attiva', 6e11, 100000,
+      {descr: 'galassia attiva: al centro un quasar luminosissimo, un buco nero che inghiotte gas e spara due getti di luce',
+       tinta: [0.75, 0.85, 1.35], buco: ['Lapislazzuli*', 5e9],
+       car: {stelle: [[0.68, 0.82, 0.93, 0.99, 1]], caldo: 1.25, gas: 0.6, tinta: 225,
+             sillabe: ['la','pis','az','ul','zu','ri','ka','nor','eb','is','lu','dar','zo','ve','sen','ma','qu','or']}}],
+    ['Galassia Quarzo', 'Quarzo', [1477000, 558000, 607000], [0, 1, 0], 'ultra-diffusa', 3e9, 60000,
+      {descr: 'galassia ultra-diffusa: grande come la Via Lattea ma con pochissime stelle, sparse e deboli',
+       tinta: [0.95, 0.95, 1],
+       car: {stelle: [[0.82, 0.95, 0.985, 0.99, 1]], caldo: 0.6, gas: 0.4, tinta: 0,
+             sillabe: ['qua','ar','si','li','ka','te','on','ix','vo','er','ze','al','tri','ne','os','ki','lu','dy']}}],
+    ['Galassia Ossidiana', 'Ossidiana', [1673000, 180000, 2927000], [-0.027, 1, -0.046], 'superpiatta', 1.2e11, 70000,
+      {descr: 'galassia superpiatta: un disco sottilissimo, senza bulbo; di taglio (come si vede dalla Terra) sembra un ago di luce',
+       tinta: [0.88, 0.88, 1.05],
+       car: {stelle: [[0.76, 0.88, 0.96, 0.99, 1]], caldo: 1, tinta: 270,
+             sillabe: ['os','si','dia','na','vel','or','ka','mir','ys','thar','ne','ob','sid','re','lun','ax','ve','um']}}],
+    ['Galassia Diamante', 'Diamante', [-6506000, 2819000, -4214000], [0.15, 1, 0.25], 'bassa luminosità', 1.2e12, 330000,
+      {descr: 'galassia gigante a bassa luminosità: un disco enorme e debole attorno a un centro piccolo e brillante',
+       tinta: [0.85, 0.95, 1.25], buco: ['Diamante*', 4e8],
+       car: {stelle: [[0.7, 0.84, 0.93, 0.985, 1], [0.5, 0.6, 1]], caldo: 0.8, anelli: 0.6, tinta: 200,
+             sillabe: ['dia','man','te','ar','is','lu','ce','vi','or','ae','sel','ri','qu','en','ta','fi','os','ly']}}],
+    ['Galassia Acquamarina', 'Acquamarina', [1909000, -97000, 675000], [-0.25, 1, -0.1], 'ad anelli', 2.5e11, 70000,
+      {descr: 'galassia a spirale con un anello interno attorno alla barra e uno esterno attorno ai bracci',
+       tinta: [0.75, 1.1, 1.2], buco: ['Acquamarina*', 5e7],
+       car: {stelle: [[0.72, 0.86, 0.95, 0.99, 1]], caldo: 1, oce: 0.9, tinta: 185, anelli: 0.55,
+             sillabe: ['ac','qua','ma','ri','na','sel','ue','lo','ta','mi','ra','ve','si','on','du','ea','li','pa']}}],
+    ['Galassia Malachite', 'Malachite', [2252000, 817000, 2076000], [-0.19, 0.966, -0.173], 'deformata', 2e11, 65000,
+      {descr: 'galassia con il disco deformato a S: il bordo sale da una parte e scende dall\'altra (dalla Terra si vede di taglio)',
+       tinta: [0.75, 1.2, 0.9], buco: ['Malachite*', 4e7],
+       car: {stelle: [[0.74, 0.87, 0.95, 0.99, 1]], caldo: 1.1, tinta: 135,
+             sillabe: ['ma','la','chi','te','vor','an','gre','ul','ki','sto','ne','ru','bal','em','iz','ko','da','ri']}}],
+    ['Galassia Agata', 'Agata', [965000, 593000, 1230000], [0.45, 1, 0.2], 'lenticolare barrata', 1.6e11, 62000,
+      {descr: 'galassia lenticolare barrata: un disco liscio con una barra e un anello, senza bracci',
+       tinta: [1.15, 1, 0.85], buco: ['Agata*', 1.5e8],
+       car: {stelle: [[0.78, 0.9, 0.97, 0.99, 1], [0.45, 0.85, 1]], caldo: 0.85, tinta: 30,
+             sillabe: ['a','ga','ta','bri','on','del','sa','ur','me','ti','go','lo','ke','ra','vi','an','ze','ol']}}]
   ];
   for (const [nome, corto, G, asse, tipo, N, R, x] of NUOVE){
     const v = [G[0] - SOLE_G[0], G[1] - SOLE_G[1], G[2] - SOLE_G[2]], d = Math.hypot(v[0], v[1], v[2]);
@@ -1783,8 +2149,7 @@ const GALASSIE = (function(){
     const ra = ((Math.atan2(e[1], e[0]) / GRADI + 360) % 360) / 15, dec = Math.asin(e[2]) / GRADI;
     lista.push([nome, corto, ra, dec, d, tipo, N, R, 0, 0, Object.assign({asse}, x)]);
   }
-  const NOMI_TIPO = {spirale: 'galassia a spirale', irregolare: 'galassia irregolare', ellittica: 'galassia ellittica',
-                     nana: 'galassia nana sferoidale', lenticolare: 'galassia lenticolare'};
+  const NOMI_TIPO = TIPI_GALASSIE;   // (25 dic) i 5 tipi di prima + i 20 nuovi
   const rot = e => MAT_EQ_G.map(r => r[0] * e[0] + r[1] * e[1] + r[2] * e[2]);
   const croce = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   return lista.map(([nome, corto, ra, dec, d, tipo, N, R, inc, pa, x], k) => {
@@ -1807,7 +2172,8 @@ const GALASSIE = (function(){
                rb: 1.6 * R, disco: tipo === 'spirale' || tipo === 'irregolare' || tipo === 'lenticolare'};
     g.rb2 = g.rb * g.rb;
     g.fase = (hashStr(nome) % 6283) / 1000;
-    if (g.disco){
+    if (x.car) preparaForma(g, x);   // (25 dic) le galassie inventate: forma fatta di pezzi, secondo il tipo (le vere restano come prima)
+    else if (g.disco){
       g.Rd = R / (tipo === 'irregolare' ? 3.5 : 4.5);
       g.hz = g.Rd * (tipo === 'irregolare' ? 0.25 : tipo === 'lenticolare' ? 0.12 : 0.09);
       const fb = x.bulbo || 0;
@@ -1848,6 +2214,7 @@ function ritoccaPianeta(g, c){   // anelli dei giganti secondo la galassia (senz
 }
 // stelle per anno luce cubo di una galassia, nelle sue coordinate (u, v nel piano del disco, w lungo l'asse)
 function densLocale(g, u, v, w, giovani){
+  if (g.forma) return densForma(g, u, v, w, giovani);   // le galassie inventate (25 dic)
   if (g.disco){
     const R = Math.hypot(u, v);
     let br = 0.9, gi = 0.47;
@@ -1883,6 +2250,10 @@ function luceAltre(x, y, z){
   for (const g of GALASSIE){
     const dx = x - g.c[0], dy = y - g.c[1], dz = z - g.c[2];
     if (dx * dx + dy * dy + dz * dz > g.rb2) continue;
+    if (g.forma){   // le galassie inventate: la luce dei loro pezzi, come nel cielo (altreForme)
+      densForma(g, dx * g.e1[0] + dy * g.e1[1] + dz * g.e1[2], dx * g.e2[0] + dy * g.e2[1] + dz * g.e2[2], dx * g.n[0] + dy * g.n[1] + dz * g.n[2], 0);
+      s += FORMA_LUCE[0] + FORMA_LUCE[1] + 0.4 * FORMA_LUCE[2]; continue;
+    }
     if (!g.disco){ s += 0.4 * densGal(g, dx, dy, dz, 0); continue; }
     const u = dx * g.e1[0] + dy * g.e1[1] + dz * g.e1[2], v = dx * g.e2[0] + dy * g.e2[1] + dz * g.e2[2], w = dx * g.n[0] + dy * g.n[1] + dz * g.n[2];
     const R = Math.hypot(u, v);
@@ -1910,7 +2281,7 @@ function giovaniAltre(i, j, k, L){
   const x0 = i * L, y0 = j * L, z0 = k * L, NS = 5;
   let media = 0, mx = 0;
   for (const g of GALASSIE){
-    if (!g.disco) continue;
+    if (g.forma ? !g.conGiovani : !g.disco) continue;
     const dx = Math.max(x0 - g.c[0], 0, g.c[0] - x0 - L), dy = Math.max(y0 - g.c[1], 0, g.c[1] - y0 - L), dz = Math.max(z0 - g.c[2], 0, g.c[2] - z0 - L);
     if (dx * dx + dy * dy + dz * dz > g.rb2) continue;
     for (let a = 0; a < NS; a++) for (let b = 0; b < NS; b++) for (let e = 0; e < NS; e++){
@@ -1926,7 +2297,7 @@ function giovaniAltre(i, j, k, L){
 }
 function cellaVecchia(x, y, z){   // dentro una galassia ellittica o nana: niente stelle giovani, solo vecchie giganti rosse
   for (const g of GALASSIE){
-    if (g.disco) continue;
+    if (g.forma ? !g.vecchia : g.disco) continue;
     const dx = x - g.c[0], dy = y - g.c[1], dz = z - g.c[2];
     if (dx * dx + dy * dy + dz * dz < g.rb2) return true;
   }
@@ -1936,7 +2307,7 @@ function cellaVecchia(x, y, z){   // dentro una galassia ellittica o nana: nient
 // a metà strada tra il centro e il bordo (nelle ellittiche e nelle nane un po' fuori dal centro)
 function ingressoGalassia(g){
   if (g.ingresso) return g.ingresso;
-  const k = g.disco ? 0.5 * g.R : g.a;
+  const k = g.forma ? g.kIngresso : g.disco ? 0.5 * g.R : g.a;   // le inventate: dove il loro tipo ha stelle (sull'anello, nel disco...)
   const P = [g.c[0] + g.e1[0] * k, g.c[1] + g.e1[1] * k, g.c[2] + g.e1[2] * k];
   let st = null;
   for (const [r, l] of [[12, 0], [30, 0], [80, 0], [400, 1], [3000, 2]]){
@@ -1950,8 +2321,9 @@ function ingressoGalassia(g){
   return g.ingresso = st;
 }
 // per il cielo calcolato dalla scheda video: i numeri di ogni galassia
+const GALASSIE_VERE = GALASSIE.filter(g => !g.forma);   // (25 dic) le inventate hanno un calcolo loro (altreForme, più sotto)
 const UNIF_GALASSIE = (function(){
-  const v = f => ({value: GALASSIE.map(f)}), V = (a, b, c, d) => new THREE.Vector4(a, b, c, d);
+  const v = f => ({value: GALASSIE_VERE.map(f)}), V = (a, b, c, d) => new THREE.Vector4(a, b, c, d);
   return {
     gC: v(g => V(g.c[0], g.c[1], g.c[2], g.rb)),
     gE1: v(g => V(g.e1[0], g.e1[1], g.e1[2], g.disco ? g.Rd : g.a)),
@@ -1963,7 +2335,7 @@ const UNIF_GALASSIE = (function(){
   };
 })();
 const GLSL_GALASSIE = `
-    #define NG ${GALASSIE.length}
+    #define NG ${GALASSIE_VERE.length}
     uniform vec4 gC[NG]; uniform vec4 gE1[NG]; uniform vec4 gE2[NG]; uniform vec4 gN[NG]; uniform vec4 gA[NG]; uniform vec4 gB[NG]; uniform vec4 gT[NG];
     vec3 altreGalassie(vec3 d){   // la luce delle altre galassie lungo la linea di vista (stessa forma delle stelle generate)
       vec3 luce = vec3(0.0);
@@ -1997,6 +2369,160 @@ const GLSL_GALASSIE = `
       }
       return luce;
     }`;
+
+// ==== FORME DELLE GALASSIE NEL CIELO INIZIO ====
+// --- le galassie inventate nel cielo calcolato dalla scheda video: gli stessi pezzi di densForma, come luce ---
+// (le 28 vere restano nel ciclo di prima, GLSL_GALASSIE; il quasar e i getti sono sottilissimi: si calcolano senza passi)
+function tipoLuceForma(f){ return f.rhoT ? 1 : f.rhoJ ? 2 : f.rhoSp ? 3 : f.rhoSh ? 4 : f.Lq ? 5 : f.Lw ? 6 : 0; }
+// Se la scheda video tiene pochi numeri in un calcolo (meno di 600; quelle di oggi ne tengono 1024 o più) o non riesce a
+// compilarlo, le galassie inventate nel cielo non si disegnano: il resto (stelle, mappa G, scheda 3D) funziona uguale.
+const GLSL_SENZA_FORME = `
+    vec3 altreForme(vec3 d){ return vec3(0.0); }`;
+const FORME_NEL_CIELO = renderer.capabilities.maxFragmentUniforms >= 600;
+function controllaCalcoloCielo(){   // dopo il primo calcolo del cielo: se non è riuscito, si rifà senza le galassie inventate
+  const pr = renderer.properties.get(matCalcoloCielo).currentProgram;
+  if (!pr || !pr.diagnostics || pr.diagnostics.runnable !== false || matCalcoloCielo.userData.senzaForme) return;
+  matCalcoloCielo.userData.senzaForme = true;
+  matCalcoloCielo.fragmentShader = matCalcoloCielo.fragmentShader.replace(GLSL_FORME, GLSL_SENZA_FORME);
+  for (const k in UNIF_FORME) delete matCalcoloCielo.uniforms[k];
+  matCalcoloCielo.needsUpdate = true; cieloLontano.daRifare = true;
+}
+const UNIF_FORME = !FORME_NEL_CIELO ? {} : (function(){
+  const F = GALASSIE.filter(g => g.forma), V = (a, b, c, d) => new THREE.Vector4(a, b, c, d), v = fn => ({value: F.map(g => fn(g.f, g))});
+  return {
+    fC: v((f, g) => V(g.c[0], g.c[1], g.c[2], g.rb)), fE1: v((f, g) => V(g.e1[0], g.e1[1], g.e1[2], f.Rt)), fN: v((f, g) => V(g.n[0], g.n[1], g.n[2], f.warp)),
+    fD: v(f => V(f.rhoD, f.Rd, f.hz, f.giov)), fA: v(f => V(f.bracci, f.tanP, f.fase, f.R0)), fA2: v(f => V(f.p, f.aB, f.Mp, f.fiocchi ? 1 : 0)),
+    fBu: v(f => V(f.rhoB, f.sig, f.rhoBar, f.Lb)), fR1: v(f => V(f.rhoR1, f.Rr1, f.polare1 ? -f.Wr1 : f.Wr1, f.fy1)), fR2: v(f => V(f.rhoR2, f.Rr2, f.Wr2, f.fy2)),
+    fE: v(f => V(f.rhoE, f.a, f.q, f.rhoH)), fG: v(f => V(f.grumi, f.kG, f.Mg, f.storto)), fGV: v(f => V(f.grumiV, f.kGV, f.MgV, f.aH)),
+    fX1: v(f => { const k = tipoLuceForma(f); return k === 1 ? V(f.rhoT, f.Rt0, f.tanPT, f.LT) : k === 2 ? V(f.rhoJ, f.LJ, f.spJ, f.sigV) : k === 3 ? V(f.rhoSp, f.ns, 0, 0)
+                                         : k === 4 ? V(f.rhoSh, f.ks, f.aS, 0) : k === 5 ? V(f.Lq, f.sigQ, f.Lj, f.getti) : k === 6 ? V(f.Lw, 0, 0, 0) : V(0, 0, 0, 0); }),
+    fX2: v(f => { const k = tipoLuceForma(f); return k === 1 ? V(f.rhoC, f.sigC, f.uc, f.vc) : k === 5 ? V(f.sigJ, 0, 0, 0) : V(0, 0, 0, 0); }),
+    fTi: v((f, g) => V(g.tinta[0], g.tinta[1], g.tinta[2], tipoLuceForma(f))), fM: v(f => V(f.Rext, f.ub, f.Rh, 0))
+  };
+})();
+const GLSL_FORME = !FORME_NEL_CIELO ? GLSL_SENZA_FORME : `
+    #define NF ${GALASSIE.filter(g => g.forma).length}
+    uniform vec4 fC[NF]; uniform vec4 fE1[NF]; uniform vec4 fN[NF]; uniform vec4 fD[NF]; uniform vec4 fA[NF]; uniform vec4 fA2[NF]; uniform vec4 fBu[NF]; uniform vec4 fR1[NF];
+    uniform vec4 fR2[NF]; uniform vec4 fE[NF]; uniform vec4 fG[NF]; uniform vec4 fGV[NF]; uniform vec4 fX1[NF]; uniform vec4 fX2[NF]; uniform vec4 fTi[NF]; uniform vec4 fM[NF];
+    float grumiF(vec3 p, float k, float fase, float M, float A){   // come grumiDi
+      float n = 0.0;
+      for (int o = 0; o < 2; o++){
+        float kk = o == 1 ? 2.6 * k : k, q = float(o) * 3.0;
+        float a = kk * (0.94 * p.x + 0.34 * p.y), b = 1.31 * kk * (-0.62 * p.x + 0.78 * p.y), c = 0.77 * kk * (-0.28 * p.x - 0.96 * p.y) + 0.5 * kk * p.z;
+        float F0 = mod(fase * 1.618 * (q + 1.0) + q, 6.2832), F1 = mod(fase * 1.618 * (q + 2.0) + q + 1.0, 6.2832), F2 = mod(fase * 1.618 * (q + 3.0) + q + 2.0, 6.2832);
+        n += (o == 1 ? 0.35 : 0.65) * (sin(a + 1.6 * sin(0.43 * b + F0)) + sin(b + 1.4 * sin(0.51 * c + F1)) + sin(c + 1.5 * sin(0.47 * a + F2))) / 3.0;
+      }
+      return 1.0 - A + A * pow(0.5 + 0.5 * n, 4.0) / M;
+    }
+    float strato(float w0, float w1, float h){   // media di exp(-|w|/h) tra w0 e w1: lo strato sottile del disco attraversato in un passo
+      float dw = w1 - w0;
+      if (abs(dw) < 0.02 * h) return exp(-abs(0.5 * (w0 + w1)) / h);
+      return h * (sign(w1) * (1.0 - exp(-abs(w1) / h)) - sign(w0) * (1.0 - exp(-abs(w0) / h))) / dw;
+    }
+    vec3 altreForme(vec3 d){   // la luce delle galassie inventate lungo la linea di vista
+      vec3 luce = vec3(0.0);
+      for (int k = 0; k < NF; k++){
+        vec3 oc = pos - fC[k].xyz;
+        float rb = fC[k].w, b = dot(oc, d), D = b * b - (dot(oc, oc) - rb * rb);
+        if (D <= 0.0) continue;
+        float s = sqrt(D), tb = -b + s, ta = max(-b - s, inizio);
+        if (tb <= ta) continue;
+        vec3 E1 = fE1[k].xyz, Nn = fN[k].xyz, E2 = cross(Nn, E1);
+        float Rt = fE1[k].w, warp = fN[k].w;
+        vec4 Dd = fD[k], A = fA[k], A2 = fA2[k], Bu = fBu[k], R1 = fR1[k], R2 = fR2[k], E = fE[k], G = fG[k], GV = fGV[k], X1 = fX1[k], X2 = fX2[k], M = fM[k];
+        float tipo = fTi[k].w, Rext = M.x, faseW = mod(A.z * 1.37 + 1.1, 6.2832), faseS = mod(A.z * 2.11 + 2.3, 6.2832);
+        float q = pow(tb / ta, 1.0 / 28.0), t = ta * pow(q, caso(vUv * 571.0 + float(k) * 3.1));
+        vec3 acc = vec3(0.0); float vento = 0.0, dn = dot(d, Nn);
+        for (int i = 0; i < 28; i++){
+          float ds = t * (q - 1.0);
+          vec3 p = oc + d * (t + 0.5 * ds);
+          float u = dot(p, E1), v = dot(p, E2), w = dot(p, Nn);
+          float R = sqrt(u * u + v * v), th = atan(v, u + 1e-3), wp = w;
+          if (warp != 0.0){ float x = max(0.0, R / Rt - 0.35) / 0.65; wp = w - warp * x * x * sin(th - faseW); }
+          float hw = 0.5 * ds * dn, wa = wp - hw, wb = wp + hw, Lv = 0.0, Lg = 0.0, Lb = 0.0;   // wa, wb: le altezze all'inizio e alla fine del passo
+          if (Dd.x > 0.0){   // disco con i bracci
+            float br = 1.0, gi = 1.0;
+            if (A.x > 0.0){
+              float lr = A.w > 0.0 ? log(max(R, A.w) / A.w) : log((R + 1.0) / Dd.y);
+              float c = 0.5 + 0.5 * cos(A.x * (th - lr / A.y) + A.z + A2.w * 1.8 * sin(4.3 * lr + 2.0 * th + 0.7));
+              if (A2.w > 0.5) c *= 0.25 + 0.75 * (0.5 + 0.5 * cos(7.5 * lr + 3.0 * th + 1.9));
+              float cp = pow(max(c, 0.0), A2.x) / A2.z, fade = A.w > 0.0 ? smoothstep(0.6 * A.w, A.w, R) : 1.0;
+              br = 1.0 + A2.y * (cp - 1.0) * fade; gi = 0.3 + (cp - 0.3) * fade;
+            }
+            float e = Dd.x * exp(-R / Dd.y * (1.0 - G.w * cos(th - faseS)));
+            if (R > Rt) e *= exp(-(R - Rt) / (0.05 * Rt));
+            if (M.z > 0.0) e *= 1.0 - exp(-R * R / (M.z * M.z));
+            float dd = e * br * strato(wa, wb, Dd.z);
+            if (GV.x > 0.0) dd *= grumiF(vec3(u, v, w), GV.y, A.z, GV.z, GV.x);
+            Lv += dd;
+            if (Dd.w > 0.0){ float y = e * Dd.w * 0.47 * gi * strato(wa, wb, 0.3 * Dd.z); if (G.x > 0.0) y *= grumiF(vec3(u, v, w), G.y, A.z, G.z, G.x); Lg += y; }
+          }
+          if (Bu.x > 0.0) Lb += Bu.x * exp(-(R * R + 4.0 * w * w) / (2.0 * Bu.y * Bu.y));                                  // bulbo
+          if (Bu.z > 0.0){ float du = u - M.y, L2 = Bu.w * Bu.w; Lv += Bu.z * exp(-0.5 * (du * du / L2 + v * v / (0.09 * L2) + w * w / (0.0225 * L2))); }   // barra
+          if (R1.x > 0.0){   // anello (anche polare, di traverso)
+            float W1 = abs(R1.z), r = R1.z < 0.0 ? sqrt(u * u + w * w) : R, x = (r - R1.y) / W1;
+            float dd = R1.x * exp(-0.5 * x * x) * (R1.z < 0.0 ? exp(-abs(v) / (0.3 * W1)) : strato(wa, wb, 0.3 * W1)); Lv += dd * (1.0 - R1.w); Lg += dd * R1.w * 1.5;
+          }
+          if (R2.x > 0.0){ float x = (R - R2.y) / R2.z, dd = R2.x * exp(-0.5 * x * x) * strato(wa, wb, 0.3 * R2.z); Lv += dd * (1.0 - R2.w); Lg += dd * R2.w * 1.5; }
+          if (E.x > 0.0 || E.w > 0.0 || tipo == 4.0){   // sferoide, alone, gusci
+            float sE = sqrt(u * u + v * v + w * w / (E.z * E.z));
+            if (E.x > 0.0) Lb += E.x * exp(-sE / E.y);
+            if (E.w > 0.0) Lb += E.w * exp(-sE / GV.w);
+            if (tipo == 4.0 && sE > 0.5 * E.y){
+              float c = 0.5 + 0.5 * cos(6.2832 * log(sE / E.y) / log(X1.y) + (u < 0.0 ? 3.14159 : 0.0));
+              float c2 = c * c, c4 = c2 * c2, c8 = c4 * c4, k2 = u * u / (sE * sE), k4 = k2 * k2;
+              Lb += 3.0 * X1.x * c8 * c8 / 0.13995 * exp(-sE / X1.z) * smoothstep(0.5 * E.y, E.y, sE) * (1.0 - smoothstep(1.3 * Rext, 1.55 * Rext, sE)) * 9.0 * k4 * k4;
+            }
+          }
+          if (tipo == 1.0){   // code di marea e galassia compagna
+            if (R > 0.75 * X1.y){
+              float ang = th - log(max(R, X1.y) / X1.y) / X1.z + 0.5 * A.z;
+              float c = 0.5 + 0.5 * cos(2.0 * ang), c2 = c * c, c6 = c2 * c2 * c2, wt = w - 0.22 * max(0.0, R - X1.y) * cos(ang);
+              float dd = X1.x * c6 / 0.2256 * smoothstep(0.75 * X1.y, X1.y, R) * exp(-max(0.0, R - X1.y) / X1.w) * strato(wt - hw, wt + hw, 0.1 * X1.w);
+              if (R > Rext) dd *= exp(-(R - Rext) / (0.05 * Rext));
+              Lv += dd * 0.4; Lg += dd * 0.9;
+            }
+            float du = u - X2.z, dv = v - X2.w, r2 = du * du + dv * dv, sc = 0.3 * X2.y;
+            float nu = X2.x * exp(-0.5 * (r2 + w * w) / (sc * sc)), di = X2.x * 0.25 * exp(-sqrt(r2) / X2.y) * strato(w - hw, w + hw, 0.15 * X2.y);
+            Lb += nu; Lv += di; Lg += di * 0.6;
+          } else if (tipo == 2.0 && u < -0.15 * Rt){   // tentacoli
+            float L = -u - 0.15 * Rt, ap = 1.0 + 0.8 * L / Rt, vv = v / ap;
+            float c = 0.5 + 0.5 * cos(6.2832 * vv / X1.z + 0.7 * sin(L / (0.35 * Rt)) + A.z), c2 = c * c;
+            float nodi = 0.5 + 0.5 * cos(L / (0.09 * Rt) + 3.0 * sin(2.4 * vv / X1.z + A.z) + 1.3 * sin(L / (0.27 * Rt))), n3 = nodi * nodi * nodi;
+            float dd = X1.x * c2 * c2 / 0.2734 * (0.6 + 1.28 * n3) / ap * smoothstep(0.0, 0.15 * Rext, L) * (1.0 - smoothstep(1.1 * Rext, 1.4 * Rext, L)) * exp(-L / X1.y - 0.5 * vv * vv / (X1.w * X1.w)) * strato(w - 0.15 * L - hw, w - 0.15 * L + hw, 0.2 * X1.z);
+            Lv += dd * 0.3; Lg += dd * 1.2;
+          } else if (tipo == 3.0 && R < R1.y){   // raggi della ruota
+            float c = 0.5 + 0.5 * cos(X1.y * (th - 0.25 * log((R + 1.0) / R1.y)) + A.z), c2 = c * c;
+            float dd = X1.x * c2 * c2 * c2 / 0.2256 * smoothstep(R2.y, R2.y + 0.08 * Rext, R) * (1.0 - smoothstep(R1.y - 0.1 * Rext, R1.y, R)) * strato(wa, wb, Dd.z);
+            Lv += dd * 0.6; Lg += dd * 0.6;
+          } else if (tipo == 6.0){   // vento di gas rosso che esce dai poli della starburst
+            float az = abs(w), sv = 0.08 * Rext + 0.35 * az;
+            vento += X1.x * exp(-az / (0.5 * Rext) - 0.5 * R * R / (sv * sv)) * smoothstep(0.02 * Rext, 0.08 * Rext, az) * (0.4 + 0.6 * pow(0.5 + 0.5 * cos(9.0 * th + A.z), 3.0)) * ds;
+          }
+          acc += vec3(Lv, Lg, Lb) * ds;
+          t += ds;
+        }
+        luce += (vec3(1.0, 0.92, 0.8) * acc.x + vec3(0.7, 0.8, 1.0) * acc.y + vec3(1.0, 0.82, 0.58) * 0.4 * acc.z + vec3(1.0, 0.3, 0.42) * vento) * fTi[k].rgb * 0.3;
+        if (tipo == 5.0){   // quasar: un punto luminosissimo al centro (almeno grande un pixel del cielo) e due getti lungo l'asse
+          float tc = -dot(oc, d);
+          if (tc > inizio){
+            float b2 = max(dot(oc, oc) - tc * tc, 0.0), sq = max(X1.y, tc * 0.004);
+            luce += vec3(0.8, 0.88, 1.0) * X1.x * exp(-0.5 * b2 / (sq * sq)) / (6.2832 * sq * sq);
+          }
+          float bb = dot(d, Nn), den = 1.0 - bb * bb;
+          if (den > 0.0025){
+            float d0 = dot(d, oc), e0 = dot(Nn, oc), tt = (bb * e0 - d0) / den, ss = (e0 - bb * d0) / den;
+            if (tt > inizio && abs(ss) < X1.w){
+              vec3 cl = oc + d * tt - Nn * ss;
+              float sj = max(X2.x, tt * 0.003);
+              luce += vec3(0.65, 0.78, 1.0) * X1.z * exp(-0.5 * dot(cl, cl) / (sj * sj)) / (2.5066 * sj * sqrt(den)) * exp(-abs(ss) / (0.5 * X1.w)) * (1.0 - smoothstep(0.75 * X1.w, X1.w, abs(ss)));
+            }
+          }
+        }
+      }
+      return luce;
+    }`;
+// ==== FORME DELLE GALASSIE NEL CIELO FINE ====
 
 // --- quante stelle ci sono in ogni punto (le stesse forme della Via Lattea sfumata) ---
 function braccio(x, z){     // 0,4 tra un braccio e l'altro, fino a 2 sui bracci (due bracci a spirale inclinati di 12°)
@@ -4594,6 +5120,16 @@ function statoAttuale(){
   return {R, giorno:angoloGiorno, tempo:tempoGiorni, p:pos.toArray(), rif:rif.toArray(), guarda:guarda.toArray(), volo, q:orient.toArray(), yawCam, pitchCam: primaPersona ? pitchTerza : pitchCam, distCam, data:Date.now(), gal: statoGalassia()};
 }
 function applicaStato(s){
+  // (25 dic) le galassie inventate sono state spostate e ingrandite: se il salvataggio era in un sistema che ora non c'è più
+  // (una stella di una delle 5 galassie di prima) si riparte dalla Terra, tenendo il tempo e i sistemi visitati
+  if (s.gal && s.gal.sis && !stellaDaId(s.gal.sis)){
+    let lat = 42.6, lon = 12.6;
+    if (eMare(lat, lon)){ lat = 43.0; lon = 12.4; }
+    const p = direzioneDa(lat, lon, new THREE.Vector3()).multiplyScalar(R + SUOLO_TERRA), r = tangente(SU.clone(), p.clone().normalize());
+    s = Object.assign({}, s, {R, p: p.toArray(), rif: r.toArray(), guarda: r.toArray(), volo: false, yawCam: 0, pitchCam: 0.35, distCam: 4.5,
+                              gal: {visitati: s.gal.visitati}});
+    setTimeout(() => avviso('Le galassie inventate sono cambiate: il sistema dove eri non c\'è più, riparti dalla Terra', 8000), 1500);
+  }
   angoloGiorno = s.giorno || 0;
   tempoGiorni = s.tempo || INIZIO;
   caricaGalassia(s.gal || {});   // in che sistema eri (Sistema solare, se il salvataggio non lo dice)
@@ -5639,7 +6175,7 @@ function lodTerra(soglia){
 const cieloLontano = {rt: [], quale: 0, striscia: -1, daRifare: true, G: [NaN, NaN, NaN], Gnuovo: null, W: 0, H: 0};
 const STRISCE = 8;
 const matCalcoloCielo = new THREE.ShaderMaterial({
-  uniforms: Object.assign({pos: {value: new THREE.Vector3()}, inizio: {value: 400}, passi: {value: 160}, esposizione: {value: 0.5}}, UNIF_GALASSIE),
+  uniforms: Object.assign({pos: {value: new THREE.Vector3()}, inizio: {value: 400}, passi: {value: 160}, esposizione: {value: 0.5}}, UNIF_GALASSIE, UNIF_FORME),
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
   fragmentShader: `uniform vec3 pos; uniform float inizio; uniform float passi; uniform float esposizione;
     varying vec2 vUv;
@@ -5650,6 +6186,7 @@ const matCalcoloCielo = new THREE.ShaderMaterial({
     }
     float caso(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 ${GLSL_GALASSIE}
+${GLSL_FORME}
     vec3 viaLattea(vec3 d){
       // il tratto del raggio dentro la galassia (cilindro largo 140.000 anni luce e alto 24.000)
       float tIn = 0.0, tOut = 1e9;
@@ -5691,7 +6228,7 @@ ${GLSL_GALASSIE}
     void main(){
       float lon = (vUv.x - 0.5) * 6.2831853, lat = (vUv.y - 0.5) * 3.1415927;
       vec3 d = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
-      vec3 luce = viaLattea(d) + altreGalassie(d);
+      vec3 luce = viaLattea(d) + altreGalassie(d) + altreForme(d);
       vec3 v = luce * (esposizione / 12.566);
       vec3 y = v / (1.0 + v);
       gl_FragColor = vec4(y * y / (y + 0.04), 1.0);   // il fondo del cielo resta scuro
@@ -5777,6 +6314,7 @@ function aggiornaCieloLontano(){
   renderer.setRenderTarget(rt);
   renderer.render(scenaCalcoloCielo, camCalcoloCielo);
   renderer.setRenderTarget(prima);
+  if (!c.controllato){ c.controllato = true; controllaCalcoloCielo(); }   // (25 dic) la scheda video ce la fa con le galassie inventate?
   if (++c.striscia >= STRISCE){   // finito: si passa alla nuova immagine
     c.striscia = -1; c.quale = 1 - c.quale; c.G = c.Gnuovo;
     matCieloLontano.uniforms.mappa.value = c.rt[c.quale].texture;
@@ -6841,9 +7379,55 @@ let mappaGalAperta = false;
   // le sue stelle vere. Clic = destinazione (una stella della galassia), doppio clic = vai a vederla.
   const W_MAX_MAPPA = 1.5e8;               // fino a M87, a 53 milioni di anni luce
   const spriteGal = new Map();
+  // (25 dic) le immagini si calcolano poco per volta (qualche millesimo di secondo per disegno): con tante galassie la mappa
+  // non si blocca più. Finché un'immagine non è pronta immagineGalassia dà null e la galassia è una macchia di luce.
+  let imgFatte = 0, imgToccate = 0, galDaFare = false;
+  const imgInCorso = new Map();
+  // le galassie inventate: l'immagine viene dalla "colonna" di densForma (tutte le stelle sopra e sotto ogni punto del disco),
+  // coi colori dei suoi pezzi: stelle del disco bianche, giovani azzurre, vecchie (bulbo, sferoide, gusci) gialle
+  function immagineForma(gx){
+    let st = imgInCorso.get(gx);
+    if (!st){
+      const N = 192, c = document.createElement('canvas'); c.width = c.height = N;
+      st = {c, N, riga: 0, id: c.getContext('2d').createImageData(N, N), sig: new Float32Array(N * N), rnd: generatore(hashStr(gx.nome) + 5)};
+      imgInCorso.set(gx, st);
+    }
+    const N = st.N, dd = st.id.data, sig = st.sig, rnd = st.rnd, rb = gx.rb, tn = gx.tinta || [1, 1, 1];
+    const kTilt = gx.disco ? 1 / Math.max(0.12, Math.abs(gx.n[1])) : 1;
+    nuoveCelle++;   // questo disegno non conta per misurare se il computer è lento
+    const minime = imgToccate++ ? 0 : 8;   // la prima immagine di ogni disegno va avanti comunque di qualche riga
+    for (let fatte = 0; st.riga < N; fatte++){
+      if (fatte >= minime && performance.now() - tInizio > (imgFatte ? 9 : 14)){ galDaFare = true; return null; }   // basta per questo disegno
+      const py = st.riga++, v = -rb + (py + 0.5) / N * 2 * rb;
+      for (let px = 0; px < N; px++){
+        const u = -rb + (px + 0.5) / N * 2 * rb, r = Math.hypot(u, v), k = (py * N + px) * 4;
+        dd[k+3] = 255;
+        if (r >= rb){ sig[py * N + px] = 0; dd[k] = dd[k+1] = dd[k+2] = 0; continue; }
+        const s = densForma(gx, u, v, 0, 0, 2) * kTilt, Lv = FORMA_LUCE[0], Lg = 2.5 * FORMA_LUCE[1], Lb = FORMA_LUCE[2];
+        sig[py * N + px] = s;
+        const b = luce(s + Lg * kTilt) * (0.9 + 0.2 * rnd()) * (1 - liscio(r, 0.7 * rb, rb)) / (Lv + Lg + Lb + 1e-30);
+        dd[k] = 255 * b * (Lv + 0.62 * Lg + Lb) * tn[0]; dd[k+1] = 255 * b * (0.92 * Lv + 0.76 * Lg + 0.82 * Lb) * tn[1]; dd[k+2] = 255 * b * (0.8 * Lv + Lg + 0.58 * Lb) * tn[2];
+      }
+    }
+    st.c.getContext('2d').putImageData(st.id, 0, 0);
+    st.c.sig = sig; imgFatte++;
+    imgInCorso.delete(gx); spriteGal.set(gx, st.c);
+    return st.c;
+  }
+  // da (u, v) dell'immagine a (x, z) del foglio per le inventate: [x per u, x per v, z per u, z per v].
+  // I dischi visti di sbieco si schiacciano, gli sferoidi girano soltanto (così i gusci stanno dalla parte giusta)
+  function matriceForma(gx){
+    const Q = quadro, p = scal(gx.e1, Q.su), r2 = scal(gx.e1, Q.dx);
+    if (gx.disco) return [p, scal(gx.e2, Q.su), r2, scal(gx.e2, Q.dx)];
+    const l = Math.hypot(p, r2);
+    return l < 1e-6 ? [1, 0, 0, 1] : [p / l, -r2 / l, r2 / l, p / l];
+  }
   function immagineGalassia(gx){   // la galassia vista di faccia (u, v nel piano del disco), con la luminosità di come appare dall'alto
     let im = spriteGal.get(gx);
     if (im) return im;
+    if (gx.forma) return immagineForma(gx);
+    if (imgFatte > 0 && performance.now() - tInizio > 12){ galDaFare = true; return null; }   // le altre al prossimo disegno
+    imgFatte++; nuoveCelle++;
     const N = 128, c = document.createElement('canvas'); c.width = c.height = N;
     const cc = c.getContext('2d'), id = cc.createImageData(N, N), dd = id.data, rb = gx.rb;
     const ny = Math.max(0.12, Math.abs(gx.n[1])), kTilt = gx.disco ? 1 / ny : 1;
@@ -6865,6 +7449,7 @@ let mappaGalAperta = false;
     return c;
   }
   function disegnaGalassie(){
+    galDaFare = false;
     const alfa = 0.35 + 0.65 * liscio(vista.w, 300, 1500);
     const aFine = liscio(vista.w, 25, 110);
     for (const gx of GALASSIE){
@@ -6872,16 +7457,19 @@ let mappaGalAperta = false;
       if (px + rp * 1.7 < -30 || py + rp * 1.7 < -30 || px - rp * 1.7 > LW + 30 || py - rp * 1.7 > LH + 30) continue;
       // vista da vicino (dentro la Via Lattea o un'altra galassia): solo le galassie all'altezza che si sta guardando
       if (vista.w < 200000 && Math.abs(lyG - vista.y) > gx.rb + vista.w) continue;
-      if (rp > 3){
-        const im = immagineGalassia(gx), S = 2 * gx.rb / im.width * kpx;
+      const im = rp > 3 ? immagineGalassia(gx) : null;   // null anche finché l'immagine non è pronta (25 dic)
+      if (im){
+        const S = 2 * gx.rb / im.width * kpx;
         // da (pixel dell'immagine) a (schermo): u lungo e1, v lungo e2; x della galassia in alto, z a destra
-        const Q = quadro, [a1, b1, c1, d1] = gx.disco ? [S * scal(gx.e1, Q.dx), -S * scal(gx.e1, Q.su), S * scal(gx.e2, Q.dx), -S * scal(gx.e2, Q.su)] : [S, 0, 0, S];
+        const Q = quadro, mf = gx.forma ? matriceForma(gx) : null;
+        const [a1, b1, c1, d1] = mf ? [S * mf[2], -S * mf[0], S * mf[3], -S * mf[1]]
+          : gx.disco ? [S * scal(gx.e1, Q.dx), -S * scal(gx.e1, Q.su), S * scal(gx.e2, Q.dx), -S * scal(gx.e2, Q.su)] : [S, 0, 0, S];
         const e0 = px - (a1 + c1) * im.width / 2, f0 = py - (b1 + d1) * im.width / 2;
         const ingr = 1 - 0.7 * liscio(S, 3, 14);   // molto ingrandita l'immagine si sfoca: resta tenue, contano le stelle vere
         g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = alfa * aFine * ingr; g.imageSmoothingEnabled = true;
         g.setTransform(a1, b1, c1, d1, e0, f0); g.drawImage(im, 0, 0); g.restore();
       } else {
-        const r = Math.max(2.2, rp * 1.4), gr = g.createRadialGradient(px, py, 0, px, py, r * 2.2);
+        const r = Math.max(2.2, Math.min(rp, 14) * 1.4), gr = g.createRadialGradient(px, py, 0, px, py, r * 2.2);
         gr.addColorStop(0, 'rgba(255,236,200,.95)'); gr.addColorStop(1, 'rgba(255,220,170,0)');
         g.fillStyle = gr; g.beginPath(); g.arc(px, py, r * 2.2, 0, 7); g.fill();
       }
@@ -6931,14 +7519,21 @@ let mappaGalAperta = false;
     const b = document.createElement('button');
     b.className = 'secondario'; b.textContent = 'Altre galassie'; b.id = 'mgAltre';
     const tutta = el.querySelector('#mgTutta'); tutta.parentNode.insertBefore(b, tutta.nextSibling);
-    const M31 = GALASSIE.find(q => q.corto === 'Andromeda');
-    b.onclick = () => { tornaVL(); volaA(M31.c[0] / 2, M31.c[2] / 2, 0, 1.25 * Math.hypot(M31.c[0], M31.c[2]) * Math.max(1, LW / LH)); };
+    b.onclick = () => {   // (25 dic) tutte le galassie vicine, comprese le inventate (fino a 9 milioni di anni luce)
+      tornaVL();
+      let x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+      for (const q of GALASSIE){
+        if (Math.hypot(q.c[0], q.c[1], q.c[2]) > 9e6) continue;
+        x0 = Math.min(x0, q.c[0] - q.R); x1 = Math.max(x1, q.c[0] + q.R); z0 = Math.min(z0, q.c[2] - q.R); z1 = Math.max(z1, q.c[2] + q.R);
+      }
+      volaA((x0 + x1) / 2, (z0 + z1) / 2, 0, 1.1 * Math.max(z1 - z0, (x1 - x0) * LW / LH));
+    };
     const t = document.createElement('div'); t.style.marginTop = '8px'; t.innerHTML = '<b>Altre galassie</b> (clicca per andarci):';
     const box = document.createElement('div'); box.id = 'mgGalassie';
     const fam = el.querySelector('#mgFamose'); fam.parentNode.insertBefore(t, fam.nextSibling); t.parentNode.insertBefore(box, t.nextSibling);
     for (const gx of GALASSIE){
       const c = document.createElement('span');
-      c.className = 'mgChip'; c.textContent = gx.corto; c.title = gx.nome;
+      c.className = 'mgChip'; c.textContent = gx.corto; c.title = gx.nome + ' · ' + gx.descrTipo;
       c.onclick = () => mostraGalassia(gx);
       box.appendChild(c);
     }
@@ -6953,9 +7548,11 @@ let mappaGalAperta = false;
       const [cx, cy, cz] = loc(gx.c, [0, 0, 0]);
       if (Math.abs(cy - vista.y) > gx.rb) continue;
       if (cx + gx.rb < xA || cx - gx.rb > xB || cz + gx.rb < zA || cz - gx.rb > zB) continue;
-      const im = immagineGalassia(gx), N = im.width, sig = im.sig, rb = gx.rb, Q = quadro;
+      const im = immagineGalassia(gx);
+      if (!im) continue;   // non ancora pronta
+      const N = im.width, sig = im.sig, rb = gx.rb, Q = quadro;
       // da (x, z) della mappa a (u, v) del disco: si inverte la proiezione
-      const [p, q, r2, t] = gx.disco ? [scal(gx.e1, Q.su), scal(gx.e2, Q.su), scal(gx.e1, Q.dx), scal(gx.e2, Q.dx)] : [1, 0, 0, 1], det = p * t - q * r2;
+      const [p, q, r2, t] = gx.forma ? matriceForma(gx) : gx.disco ? [scal(gx.e1, Q.su), scal(gx.e2, Q.su), scal(gx.e1, Q.dx), scal(gx.e2, Q.dx)] : [1, 0, 0, 1], det = p * t - q * r2;
       if (Math.abs(det) < 1e-6) continue;
       const i0 = Math.floor(Math.max(xA, cx - rb) / lato), i1 = Math.floor(Math.min(xB, cx + rb) / lato);
       const j0 = Math.floor(Math.max(zA, cz - rb) / lato), j1 = Math.floor(Math.min(zB, cz + rb) / lato);
@@ -6981,7 +7578,7 @@ let mappaGalAperta = false;
   // ---------- Disegno ----------
   let sogliaL = 1400, sogliaP = 110, tempoMedio = 16;      // sotto queste larghezze (anni luce) compaiono le stelle vere
   function disegnaGal(){
-    tInizio = performance.now(); nuoveCelle = 0;
+    tInizio = performance.now(); nuoveCelle = 0; imgFatte = 0; imgToccate = 0;
     kpx = LW / vista.w;
     punti.length = 0; grandi.length = 0; giaFatte.clear();
     aggiornaTu(); fotoVisite();
@@ -7029,7 +7626,7 @@ let mappaGalAperta = false;
       if (tempoMedio > 60 && sogliaL > 450){ sogliaL *= 0.85; sogliaP = Math.max(45, sogliaP * 0.92); maxStelle = Math.max(15000, maxStelle * 0.85); maxNitide = Math.max(1500, maxNitide * 0.85); aggiornaPannello(); }
       else if (tempoMedio < 20 && sogliaL < 1400){ sogliaL = Math.min(1400, sogliaL * 1.05); sogliaP = Math.min(110, sogliaP * 1.03); maxStelle = Math.min(60000, maxStelle * 1.05); maxNitide = Math.min(4500, maxNitide * 1.05); }
     }
-    if (!completo) richiedi();
+    if (!completo || galDaFare) richiedi();
   }
   // dalla mappa di un'altra galassia la Via Lattea si vede di sbieco (come le altre galassie dalla Via Lattea)
   function disegnaVLStorta(alfa){
@@ -11536,7 +12133,74 @@ const schedaCorpo = (function(){
     g.add(alone([1, 0.6, 0.3], 0.35, 7));
     return {g, est: 3.4, inclina: 0.32};
   }
+  // (25 dic) le galassie inventate: i punti si estraggono dalla forma vera (densForma), così ogni tipo si riconosce.
+  // Prima il punto visto di faccia (in proporzione alle stelle che ci sono sopra e sotto), poi l'altezza; i colori vengono
+  // dai pezzi: stelle del disco bianche, giovani azzurre, vecchie gialle. Il quasar ha i due getti, la starburst il vento rosso.
+  function costruisciForma(gx){
+    perno = new THREE.Group();
+    const f = gx.f, R = gx.R, rnd = generatore(hashStr(gx.nome) + 7), tinta = gx.tinta || [1, 1, 1];
+    const E = gx.rb, M = 96, lato = 2 * E / M, cum = new Float64Array(M * M);
+    let tot = 0;
+    for (let j = 0; j < M; j++) for (let i = 0; i < M; i++){
+      const u = -E + (i + 0.5) * lato, v = -E + (j + 0.5) * lato;
+      // (con la radice le parti deboli, bracci e code, hanno abbastanza punti da vedersi: come la luce nelle fotografie)
+      if (u * u + v * v < E * E) tot += Math.pow(densForma(gx, u, v, 0, 0, 2) + 3 * FORMA_LUCE[1], 0.6);
+      cum[j * M + i] = tot;
+    }
+    // fin dove arrivano le stelle sopra e sotto il piano
+    const Wm = Math.min(E, Math.max(f.rhoD ? 8 * f.hz : 0, f.rhoB ? 3 * f.sig : 0, f.rhoBar ? 4 * f.Hb : 0, f.rhoE ? 6 * f.a * f.q : 0, f.rhoH ? 5 * f.aH * f.q : 0,
+      f.rhoSh ? 1.5 * R * f.q : 0, f.rhoR1 && f.polare1 ? f.Rr1 + 3 * f.Wr1 : 0, f.warp ? f.warp + 6 * f.hz : 0,
+      f.rhoT ? 0.22 * (R - f.Rt0) + 6 * f.hT : 0, f.rhoJ ? 0.21 * R + 6 * f.hJ : 0, f.rhoC ? 1.5 * f.sigC : 0));
+    const NP = 6000, NX = f.Lj ? 300 : f.Lw ? 450 : 0, NW = 12, K = 2 * NW;
+    const pes = new Float64Array(K), lv = new Float64Array(K), lg = new Float64Array(K), lb = new Float64Array(K);
+    const p = new Float32Array((NP + NX) * 3), c = new Float32Array((NP + NX) * 3), raggi = new Float32Array(NP);
+    const caldo = [1, 0.82, 0.6], freddo = [0.65, 0.78, 1], bianco = [1, 0.95, 0.9];
+    for (let n = 0; n < NP; n++){
+      // 1) la casella, in proporzione alle stelle
+      const bersaglio = rnd() * tot; let a = 0, b = M * M - 1;
+      while (a < b){ const m = (a + b) >> 1; if (cum[m] < bersaglio) a = m + 1; else b = m; }
+      const u = -E + (a % M + rnd()) * lato, v = -E + (Math.floor(a / M) + rnd()) * lato;
+      // 2) l'altezza: a passi sempre più larghi allontanandosi dal piano
+      let somma = 0;
+      for (let k = 0; k < K; k++){
+        const q = k < NW ? NW - 1 - k : k - NW, w0 = Wm * q * q / (NW * NW), w1 = Wm * (q + 1) * (q + 1) / (NW * NW);
+        somma += densForma(gx, u, v, (k < NW ? -0.5 : 0.5) * (w0 + w1), 0) * (w1 - w0);
+        pes[k] = somma; lv[k] = FORMA_LUCE[0]; lg[k] = 4 * FORMA_LUCE[1]; lb[k] = FORMA_LUCE[2];
+      }
+      const t = rnd() * somma; let k = 0; while (k < K - 1 && pes[k] < t) k++;
+      const q = k < NW ? NW - 1 - k : k - NW, w0 = Wm * q * q / (NW * NW), w1 = Wm * (q + 1) * (q + 1) / (NW * NW);
+      const w = (k < NW ? -1 : 1) * (w0 + rnd() * (w1 - w0));
+      // 3) il colore
+      const tc = rnd() * (lv[k] + lg[k] + lb[k]), col = tc < lv[k] ? bianco : tc < lv[k] + lg[k] ? freddo : caldo, l = 0.55 + rnd() * 0.45;
+      p[n * 3] = u / R; p[n * 3 + 1] = w / R; p[n * 3 + 2] = v / R; raggi[n] = Math.hypot(u, v, w) / R;
+      c[n * 3] = col[0] * tinta[0] * l; c[n * 3 + 1] = col[1] * tinta[1] * l; c[n * 3 + 2] = col[2] * tinta[2] * l;
+    }
+    for (let n = NP; n < NP + NX; n++){   // luce che non è fatta di stelle
+      const lato2 = rnd() < 0.5 ? -1 : 1, g1 = rnd() + rnd() + rnd() - 1.5, g2 = rnd() + rnd() + rnd() - 1.5;
+      if (f.Lj){   // i due getti del quasar, lungo l'asse
+        const h = Math.pow(rnd(), 1.4) * f.getti / R, l = 1 - 0.6 * h / (f.getti / R);
+        p[n * 3] = g1 * 0.012; p[n * 3 + 1] = lato2 * h; p[n * 3 + 2] = g2 * 0.012;
+        c[n * 3] = 0.6 * l; c[n * 3 + 1] = 0.78 * l; c[n * 3 + 2] = l;
+      } else {     // il vento di gas rosso che esce dai poli della starburst
+        const h = 0.05 + Math.pow(rnd(), 1.3) * 0.75, sv = 0.08 + 0.35 * h, l = 0.75 - 0.5 * h;
+        p[n * 3] = g1 * sv * 0.9; p[n * 3 + 1] = lato2 * h; p[n * 3 + 2] = g2 * sv * 0.9;
+        c[n * 3] = l; c[n * 3 + 1] = 0.32 * l; c[n * 3 + 2] = 0.42 * l;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(p, 3)); geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    const punto = tela(32, 32, (g) => { const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); });
+    raggi.sort();
+    const est = Math.max(0.35, Math.min(1.5, raggi[Math.floor(NP * 0.97)] * 1.05));   // quanto è larga davvero (quasi tutte le stelle dentro)
+    perno.add(new THREE.Points(geo, new THREE.PointsMaterial({size: 0.042 * Math.max(0.6, est), map: punto, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85})));
+    const g = new THREE.Group(); g.add(perno);
+    const centro = f.rhoB || f.rhoE || f.rhoBar;   // ha un centro luminoso?
+    if (centro) g.add(alone([caldo[0] * tinta[0], caldo[1] * tinta[1], caldo[2] * tinta[2]], gx.tipo === 'ultra-diffusa' ? 0.12 : gx.disco ? 0.35 : 0.5, (gx.disco ? 0.5 : 1.3) * est));
+    if (f.Lq) g.add(alone([0.8, 0.9, 1], 1, 0.22));   // il quasar
+    return {g, est, inclina: gx.tipo === 'superpiatta' ? 0.1 : gx.tipo === 'deformata' ? 0.22 : gx.tipo === 'anello polare' ? 0.5 : gx.disco ? 0.75 : 0.35};
+  }
   function costruisciGalassia(gx){
+    if (gx.forma) return costruisciForma(gx);
     perno = new THREE.Group();
     const rnd = generatore(hashStr(gx.nome) + 7), tinta = gx.tinta || [1, 1, 1];
     const gauss = () => { let u = 0; for (let i = 0; i < 4; i++) u += rnd(); return (u - 2) * 0.866; };
